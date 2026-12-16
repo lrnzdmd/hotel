@@ -39,7 +39,7 @@ test.describe("Hotel Copilot End-to-End Flow", () => {
 
     // 3. Click 1-click Confirm on the Action Card (Human-in-the-Loop)
     await page.getByRole("button", { name: "Conferma" }).click();
-    await expect(page.getByText("Eseguita")).toBeVisible();
+    await expect(page.getByText("Eseguita", { exact: true })).toBeVisible();
 
     // 4. Verify live Mini-PMS Quadro Camere reflects 203 -> 305 + Housekeeping ticket
     await page.getByRole("button", { name: "Quadro Camere" }).click();

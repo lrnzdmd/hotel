@@ -234,9 +234,7 @@ class ServiceTicket(Base):
         String(32), default=TicketPriority.NORMAL.value, nullable=False
     )
     summary: Mapped[str] = mapped_column(String(500), nullable=False)
-    status: Mapped[str] = mapped_column(
-        String(32), default=TicketStatus.OPEN.value, nullable=False
-    )
+    status: Mapped[str] = mapped_column(String(32), default=TicketStatus.OPEN.value, nullable=False)
     created_by: Mapped[UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),
