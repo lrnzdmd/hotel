@@ -1,0 +1,122 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-hotel}
+      POSTGRES_USER: ${POSTGRES_USER:-hotel}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hotel}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hotel} -d ${POSTGRES_DB:-hotel}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  llama-embed:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    profiles: ["ai"]
+    ports:
+      - "127.0.0.1:8081:8081"
+    volumes:
+      - ./models:/models:ro
+    command:
+      - "--model"
+      - "/models/${LLAMA_EMBED_MODEL:-bge-m3-q8_0.gguf}"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8081"
+      - "--embeddings"
+      - "--pooling"
+      - "mean"
+
+  llama-chat:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    profiles: ["ai"]
+    ports:
+      - "127.0.0.1:8082:8082"
+    volumes:
+      - ./models:/models:ro
+    command:
+      - "--model"
+      - "/models/${LLAMA_CHAT_MODEL:-qwen2.5-7b-instruct-q4_k_m.gguf}"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8082"
+      - "--ctx-size"
+      - "${LLAMA_CHAT_CTX_SIZE:-8192}"
+      - "--jinja"
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      SESSION_SECRET: ${SESSION_SECRET:-dev-insecure-change-me-in-production}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-hotel}:${POSTGRES_PASSWORD:-hotel}@postgres:5432/${POSTGRES_DB:-hotel}
+      REDIS_URL: redis://redis:6379/0
+      LLAMA_EMBED_URL: http://llama-embed:8081
+      LLAMA_CHAT_URL: http://llama-chat:8082
+      CORS_ORIGINS: '["http://localhost:5173","http://localhost:8080"]'
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - uploads_data:/app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    command: ["arq", "app.worker.WorkerSettings"]
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      SESSION_SECRET: ${SESSION_SECRET:-dev-insecure-change-me-in-production}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-hotel}:${POSTGRES_PASSWORD:-hotel}@postgres:5432/${POSTGRES_DB:-hotel}
+      REDIS_URL: redis://redis:6379/0
+      LLAMA_EMBED_URL: http://llama-embed:8081
+      LLAMA_CHAT_URL: http://llama-chat:8082
+    volumes:
+      - uploads_data:/app/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      - backend
+
+volumes:
+  postgres_data:
+  redis_data:
+  uploads_data:
