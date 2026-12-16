@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -12,7 +13,6 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
-    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -57,9 +57,7 @@ class ChatSession(Base):
         index=True,
         nullable=False,
     )
-    mode: Mapped[str] = mapped_column(
-        String(32), default=ChatMode.ASSISTANT.value, nullable=False
-    )
+    mode: Mapped[str] = mapped_column(String(32), default=ChatMode.ASSISTANT.value, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )

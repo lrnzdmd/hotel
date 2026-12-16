@@ -6,13 +6,13 @@ from uuid import UUID, uuid4
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
+    JSON,
     CheckConstraint,
     Date,
     DateTime,
     ForeignKey,
     Index,
     Integer,
-    JSON,
     String,
     Text,
     TypeDecorator,
@@ -89,9 +89,7 @@ class Document(Base):
     category: Mapped[str] = mapped_column(
         String(32), default=DocumentCategory.SOP.value, nullable=False
     )
-    min_role: Mapped[str] = mapped_column(
-        String(32), default=Role.FRONT_DESK.value, nullable=False
-    )
+    min_role: Mapped[str] = mapped_column(String(32), default=Role.FRONT_DESK.value, nullable=False)
     department: Mapped[str] = mapped_column(String(100), default="front_desk", nullable=False)
     partner_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     valid_from: Mapped[date | None] = mapped_column(Date, nullable=True)
