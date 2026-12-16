@@ -1,0 +1,199 @@
+# 100% Air-Gapped Production Stack
+#
+# Network topology:
+#   - `internal_net` (`internal: true`): ZERO outbound Internet or external DNS access.
+#     Hosts postgres, redis, llama-embed, llama-chat, backend, and worker.
+#   - `edge_net`: exposes ONLY the non-root nginx reverse proxy (`frontend`) on LAN/loopback.
+#
+# Usage:
+#   SESSION_SECRET="$(openssl rand -hex 32)" docker compose -f docker-compose.prod.yml --profile ai up -d --build
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-hotel}
+      POSTGRES_USER: ${POSTGRES_USER:-hotel}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in production}
+    volumes:
+      - postgres_prod_data:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks:
+      - internal_net
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hotel} -d ${POSTGRES_DB:-hotel}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    volumes:
+      - redis_prod_data:/data
+    networks:
+      - internal_net
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  llama-embed:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    profiles: ["ai"]
+    restart: unless-stopped
+    read_only: true
+    volumes:
+      - ./models:/models:ro
+    command:
+      - "--model"
+      - "/models/${LLAMA_EMBED_MODEL:-bge-m3-q8_0.gguf}"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8081"
+      - "--embeddings"
+      - "--pooling"
+      - "mean"
+    networks:
+      - internal_net
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  llama-chat:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    profiles: ["ai"]
+    restart: unless-stopped
+    read_only: true
+    volumes:
+      - ./models:/models:ro
+    command:
+      - "--model"
+      - "/models/${LLAMA_CHAT_MODEL:-qwen2.5-7b-instruct-q4_k_m.gguf}"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8082"
+      - "--ctx-size"
+      - "${LLAMA_CHAT_CTX_SIZE:-8192}"
+      - "--jinja"
+    networks:
+      - internal_net
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    environment:
+      APP_ENV: production
+      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET must be set (>=32 chars)}
+      SESSION_COOKIE_SECURE_OVERRIDE: ${SESSION_COOKIE_SECURE_OVERRIDE:-}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-hotel}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-hotel}
+      REDIS_URL: redis://redis:6379/0
+      LLAMA_EMBED_URL: http://llama-embed:8081
+      LLAMA_CHAT_URL: http://llama-chat:8082
+      CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost:8080","http://127.0.0.1:8080"]}
+      UPLOAD_DIR: /app/uploads
+    volumes:
+      - uploads_prod_data:/app/uploads
+    networks:
+      - internal_net
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    command: ["arq", "app.worker.WorkerSettings"]
+    environment:
+      APP_ENV: production
+      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET must be set (>=32 chars)}
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-hotel}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-hotel}
+      REDIS_URL: redis://redis:6379/0
+      LLAMA_EMBED_URL: http://llama-embed:8081
+      LLAMA_CHAT_URL: http://llama-chat:8082
+      UPLOAD_DIR: /app/uploads
+    volumes:
+      - uploads_prod_data:/app/uploads
+    networks:
+      - internal_net
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx
+      - /var/run
+    ports:
+      - "${HOTEL_BIND_ADDR:-127.0.0.1}:${HOTEL_PORT:-8080}:8080"
+    volumes:
+      - ./infra/nginx/prod.conf:/etc/nginx/conf.d/default.conf:ro
+    networks:
+      - edge_net
+      - internal_net
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    depends_on:
+      backend:
+        condition: service_healthy
+
+networks:
+  internal_net:
+    driver: bridge
+    internal: true
+  edge_net:
+    driver: bridge
+
+volumes:
+  postgres_prod_data:
+  redis_prod_data:
+  uploads_prod_data:
