@@ -57,6 +57,9 @@ test.describe("Hotel Copilot End-to-End Flow", () => {
     await page.getByLabel("Password").fill(DEMO_PASSWORD);
     await page.getByRole("button", { name: "Accedi" }).click();
 
+    const propertySelector = page.getByLabel("Seleziona struttura");
+    await expect(propertySelector).toBeVisible();
+    await propertySelector.selectOption({ label: "Grand Hotel Aurora (Back Office)" });
     await expect(page.getByRole("heading", { name: "Grand Hotel Aurora" })).toBeVisible();
 
     // 6. Verify Back Office can query active TO contract Alpitour 2026 & open PDF viewer
