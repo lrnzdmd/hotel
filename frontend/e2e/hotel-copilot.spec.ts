@@ -44,7 +44,7 @@ test.describe("Hotel Copilot End-to-End Flow", () => {
     // 4. Verify live Mini-PMS Quadro Camere reflects 203 -> 305 + Housekeeping ticket
     await page.getByRole("button", { name: "Quadro Camere" }).click();
     await expect(page.getByRole("heading", { name: "Quadro Camere Live" })).toBeVisible();
-    await expect(page.getByText("Mario Rossi")).toBeVisible();
+    await expect(page.getByText("Mario Rossi", { exact: true })).toBeVisible();
     await expect(
       page.getByText(/Riassetto camera 203 dopo spostamento ospite Mario Rossi -> 305/),
     ).toBeVisible();
