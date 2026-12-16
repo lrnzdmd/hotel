@@ -1,0 +1,8 @@
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allowlist dummy CI session secret"
+regexes = [
+  '''ci-airgap-verification-secret-at-least-32-chars''',
+]

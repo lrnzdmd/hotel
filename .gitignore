@@ -6,7 +6,7 @@
 # Local AI model weights (never commit)
 *.gguf
 *.bin
-models/
+/models/
 
 # Python
 __pycache__/

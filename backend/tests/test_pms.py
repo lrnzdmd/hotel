@@ -334,3 +334,167 @@ async def test_pms_api_routes_and_cross_property_isolation(
                 headers={"X-CSRF-Token": csrf},
             )
         ).status_code == 404
+
+
+async def test_front_desk_calendar_folio_and_revenue_endpoints(
+    make_client: Callable[[], AsyncClient],
+    db_session: AsyncSession,
+) -> None:
+    aurora, sole, _, _ = await _seed_pms_world(db_session)
+    await create_user_with_membership(
+        db_session,
+        email="desk2@aurora.it",
+        full_name="Giulia Rossi",
+        memberships=[(aurora, Role.FRONT_DESK, "front_desk")],
+    )
+
+    today = date.today()
+    async with make_client() as client:
+        csrf = await login_client(client, email="desk2@aurora.it")
+
+        # 1. Create a new confirmed reservation arriving today in room 305 -> auto-posts room + tax
+        create_resp = await client.post(
+            f"/api/properties/{aurora.id}/pms/reservations/",
+            json={
+                "guest_name": "Elena Bianchi",
+                "guest_email": "elena@example.it",
+                "adults": 2,
+                "room_number": "305",
+                "check_in": today.isoformat(),
+                "check_out": (today + timedelta(days=2)).isoformat(),
+                "source": "ota",
+                "partner_name": "Booking.com",
+                "rate_plan": "BB_FLEX",
+                "nightly_rate": "210.00",
+                "city_tax_per_night": "7.00",
+            },
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert create_resp.status_code == 201, create_resp.text
+        created = create_resp.json()
+        res_id = created["id"]
+        assert created["status"] == "confirmed"
+        assert created["nights"] == 2
+        assert created["total_charges"] == "448.00"  # 2*210 + 2*2*7
+        assert created["balance_due"] == "448.00"
+
+        # Overlapping booking on same room 305 -> 409 Conflict
+        overlap_resp = await client.post(
+            f"/api/properties/{aurora.id}/pms/reservations/",
+            json={
+                "guest_name": "Overlap Guest",
+                "room_number": "305",
+                "check_in": today.isoformat(),
+                "check_out": (today + timedelta(days=1)).isoformat(),
+            },
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert overlap_resp.status_code == 409
+
+        # 2. Front Desk Today view lists Elena in arrivals & Mario Rossi in in_house
+        fd_resp = await client.get(f"/api/properties/{aurora.id}/pms/front-desk/today")
+        assert fd_resp.status_code == 200
+        fd = fd_resp.json()
+        assert [a["guest_name"] for a in fd["arrivals"]] == ["Elena Bianchi"]
+        assert any(g["guest_name"] == "Mario Rossi" for g in fd["in_house"])
+        assert fd["occupied_rooms"] == 2
+        assert float(fd["adr_today"]) > 0
+
+        # 3. Check-in Elena into 305 -> status becomes checked_in
+        ci_resp = await client.post(
+            f"/api/properties/{aurora.id}/pms/reservations/{res_id}/check-in",
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert ci_resp.status_code == 200
+        assert ci_resp.json()["status"] == "checked_in"
+
+        # 4. Post extra minibar charge + Cash payment + Visa card payment
+        charge_resp = await client.post(
+            f"/api/properties/{aurora.id}/pms/reservations/{res_id}/folio",
+            json={
+                "entry_type": "charge",
+                "charge_category": "minibar",
+                "description": "Minibar",
+                "amount": "22.00",
+            },
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert charge_resp.status_code == 201
+
+        cash_resp = await client.post(
+            f"/api/properties/{aurora.id}/pms/reservations/{res_id}/folio",
+            json={
+                "entry_type": "payment",
+                "payment_method": "cash",
+                "description": "Acconto contanti",
+                "amount": "170.00",
+            },
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert cash_resp.status_code == 201
+
+        visa_resp = await client.post(
+            f"/api/properties/{aurora.id}/pms/reservations/{res_id}/folio",
+            json={
+                "entry_type": "payment",
+                "payment_method": "card",
+                "card_brand": "visa",
+                "description": "Saldo Visa POS",
+                "amount": "300.00",
+            },
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert visa_resp.status_code == 201
+
+        folio_resp = await client.get(
+            f"/api/properties/{aurora.id}/pms/reservations/{res_id}/folio"
+        )
+        assert folio_resp.status_code == 200
+        folio = folio_resp.json()
+        assert len(folio["entries"]) == 5
+        assert folio["reservation"]["total_charges"] == "470.00"
+        assert folio["reservation"]["total_paid"] == "470.00"
+        assert folio["reservation"]["balance_due"] == "0.00"
+
+        # 5. Check-out Elena -> room 305 becomes dirty and Housekeeping ticket is created
+        co_resp = await client.post(
+            f"/api/properties/{aurora.id}/pms/reservations/{res_id}/check-out",
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert co_resp.status_code == 200
+        assert co_resp.json()["status"] == "checked_out"
+        room_305 = (await client.get(f"/api/properties/{aurora.id}/pms/rooms/305")).json()
+        assert room_305["housekeeping_status"] == "dirty"
+        assert room_305["open_ticket_count"] == 1
+
+        # 6. Occupancy Calendar returns 14 days
+        cal_resp = await client.get(
+            f"/api/properties/{aurora.id}/pms/calendar",
+            params={"days": 14},
+        )
+        assert cal_resp.status_code == 200
+        assert len(cal_resp.json()["daily_occupancy"]) == 14
+
+        # 7. Revenue & POS summary shows Cash 170.00 and Visa Card 300.00
+        rev_resp = await client.get(
+            f"/api/properties/{aurora.id}/pms/revenue/summary",
+            params={"days": 30},
+        )
+        assert rev_resp.status_code == 200
+        rev = rev_resp.json()
+        assert rev["total_collected"] == "470.00"
+        cash_row = next(p for p in rev["payments_by_method"] if p["method"] == "cash")
+        card_row = next(p for p in rev["payments_by_method"] if p["method"] == "card")
+        visa_row = next(b for b in rev["card_brand_breakdown"] if b["brand"] == "visa")
+        assert cash_row["total_amount"] == "170.00"
+        assert card_row["total_amount"] == "300.00"
+        assert visa_row["total_amount"] == "300.00"
+
+        # Cross-property isolation -> 404
+        assert (
+            await client.get(f"/api/properties/{sole.id}/pms/front-desk/today")
+        ).status_code == 404
+        assert (await client.get(f"/api/properties/{sole.id}/pms/calendar")).status_code == 404
+        assert (
+            await client.get(f"/api/properties/{sole.id}/pms/revenue/summary")
+        ).status_code == 404

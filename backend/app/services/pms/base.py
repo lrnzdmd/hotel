@@ -7,7 +7,11 @@ from typing import Protocol
 from uuid import UUID
 
 from app.models.enums import (
+    CardBrand,
+    ChargeCategory,
+    FolioEntryType,
     HousekeepingStatus,
+    PaymentMethod,
     ReservationSource,
     ReservationStatus,
     RoomCategory,
@@ -38,13 +42,23 @@ class ReservationDTO:
     id: UUID
     property_id: UUID
     guest_name: str
+    guest_email: str | None
+    guest_phone: str | None
+    adults: int
+    children: int
     room_id: UUID | None
     room_number: str | None
     check_in: date
     check_out: date
+    nights: int
     source: ReservationSource
     partner_name: str | None
     rate_plan: str
+    nightly_rate: Decimal
+    city_tax_per_night: Decimal
+    total_charges: Decimal
+    total_paid: Decimal
+    balance_due: Decimal
     notes: str | None
     status: ReservationStatus
     created_at: datetime
@@ -87,6 +101,120 @@ class RoomMoveResult:
     housekeeping_ticket: TicketDTO | None
 
 
+@dataclass(frozen=True, slots=True)
+class FolioTransactionDTO:
+    id: UUID
+    property_id: UUID
+    reservation_id: UUID
+    entry_type: FolioEntryType
+    charge_category: ChargeCategory | None
+    payment_method: PaymentMethod | None
+    card_brand: CardBrand | None
+    description: str
+    amount: Decimal
+    posted_by: UUID | None
+    posted_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class ReservationFolioDTO:
+    reservation: ReservationDTO
+    entries: list[FolioTransactionDTO]
+
+
+@dataclass(frozen=True, slots=True)
+class FrontDeskTodayDTO:
+    business_date: date
+    total_rooms: int
+    occupied_rooms: int
+    available_clean_rooms: int
+    occupancy_pct: float
+    adr_today: Decimal
+    revpar_today: Decimal
+    expected_room_revenue_today: Decimal
+    arrivals: list[ReservationDTO]
+    in_house: list[ReservationDTO]
+    departures: list[ReservationDTO]
+
+
+@dataclass(frozen=True, slots=True)
+class DailyOccupancyDTO:
+    stay_date: date
+    occupied_rooms: int
+    total_rooms: int
+    occupancy_pct: float
+    room_revenue: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class OccupancyCalendarDTO:
+    start_date: date
+    days: int
+    rooms: list[RoomDTO]
+    reservations: list[ReservationDTO]
+    daily_occupancy: list[DailyOccupancyDTO]
+
+
+@dataclass(frozen=True, slots=True)
+class PaymentMethodBreakdownDTO:
+    method: PaymentMethod
+    label: str
+    transaction_count: int
+    total_amount: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class CardBrandBreakdownDTO:
+    brand: CardBrand
+    label: str
+    transaction_count: int
+    total_amount: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class ChannelRevenueDTO:
+    source: ReservationSource
+    label: str
+    reservation_count: int
+    room_nights: int
+    room_revenue: Decimal
+    adr: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class RecentPaymentDTO:
+    id: UUID
+    reservation_id: UUID
+    guest_name: str
+    room_number: str | None
+    payment_method: PaymentMethod
+    card_brand: CardBrand | None
+    description: str
+    amount: Decimal
+    posted_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class RevenueSummaryDTO:
+    period_days: int
+    start_date: date
+    end_date: date
+    total_room_revenue: Decimal
+    total_extras_revenue: Decimal
+    total_city_tax: Decimal
+    total_collected: Decimal
+    open_balance: Decimal
+    occupied_room_nights: int
+    available_room_nights: int
+    occupancy_pct: float
+    adr: Decimal
+    revpar: Decimal
+    payments_by_method: list[PaymentMethodBreakdownDTO]
+    card_brand_breakdown: list[CardBrandBreakdownDTO]
+    revenue_by_source: list[ChannelRevenueDTO]
+    recent_payments: list[RecentPaymentDTO]
+
+
 class PMSAdapter(Protocol):
     """Decoupled PMS abstraction (Mini-PMS built-in; Mews/Cloudbeds/Slope drop-in ready)."""
 
@@ -118,6 +246,109 @@ class PMSAdapter(Protocol):
         status: ReservationStatus | None = None,
         room_number: str | None = None,
     ) -> list[ReservationDTO]: ...
+
+    async def get_front_desk_today(
+        self,
+        property_id: UUID,
+        *,
+        target_date: date | None = None,
+    ) -> FrontDeskTodayDTO: ...
+
+    async def get_occupancy_calendar(
+        self,
+        property_id: UUID,
+        *,
+        start_date: date | None = None,
+        days: int = 14,
+    ) -> OccupancyCalendarDTO: ...
+
+    async def create_reservation(
+        self,
+        property_id: UUID,
+        *,
+        guest_name: str,
+        check_in: date,
+        check_out: date,
+        room_number: str | None = None,
+        room_id: UUID | None = None,
+        guest_email: str | None = None,
+        guest_phone: str | None = None,
+        adults: int = 2,
+        children: int = 0,
+        source: ReservationSource = ReservationSource.DIRECT,
+        partner_name: str | None = None,
+        rate_plan: str = "BAR",
+        nightly_rate: Decimal | None = None,
+        city_tax_per_night: Decimal = Decimal("7.00"),
+        notes: str | None = None,
+        actor_user_id: UUID | None = None,
+    ) -> ReservationDTO: ...
+
+    async def update_reservation(
+        self,
+        property_id: UUID,
+        reservation_id: UUID,
+        *,
+        guest_name: str | None = None,
+        guest_email: str | None = None,
+        guest_phone: str | None = None,
+        adults: int | None = None,
+        children: int | None = None,
+        room_number: str | None = None,
+        check_in: date | None = None,
+        check_out: date | None = None,
+        source: ReservationSource | None = None,
+        partner_name: str | None = None,
+        rate_plan: str | None = None,
+        nightly_rate: Decimal | None = None,
+        notes: str | None = None,
+        status: ReservationStatus | None = None,
+    ) -> ReservationDTO: ...
+
+    async def check_in_reservation(
+        self,
+        property_id: UUID,
+        reservation_id: UUID,
+        *,
+        actor_user_id: UUID,
+        room_number: str | None = None,
+    ) -> ReservationDTO: ...
+
+    async def check_out_reservation(
+        self,
+        property_id: UUID,
+        reservation_id: UUID,
+        *,
+        actor_user_id: UUID,
+    ) -> ReservationDTO: ...
+
+    async def get_reservation_folio(
+        self,
+        property_id: UUID,
+        reservation_id: UUID,
+    ) -> ReservationFolioDTO: ...
+
+    async def post_folio_transaction(
+        self,
+        property_id: UUID,
+        reservation_id: UUID,
+        *,
+        entry_type: FolioEntryType,
+        amount: Decimal,
+        description: str,
+        charge_category: ChargeCategory | None = None,
+        payment_method: PaymentMethod | None = None,
+        card_brand: CardBrand | None = None,
+        actor_user_id: UUID | None = None,
+    ) -> FolioTransactionDTO: ...
+
+    async def get_revenue_summary(
+        self,
+        property_id: UUID,
+        *,
+        days: int = 30,
+        end_date: date | None = None,
+    ) -> RevenueSummaryDTO: ...
 
     async def list_tickets(
         self,
