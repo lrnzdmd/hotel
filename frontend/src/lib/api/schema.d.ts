@@ -345,6 +345,46 @@ export interface paths {
         patch: operations["updateRoomHousekeeping"];
         trace?: never;
     };
+    "/api/properties/{property_id}/pms/front-desk/today": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Front Desk Today
+         * @description Return daily Arrivals, In-House, Departures, and Occupancy/ADR/RevPAR KPIs.
+         */
+        get: operations["getFrontDeskToday"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/properties/{property_id}/pms/calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Occupancy Calendar
+         * @description Return Tape Chart occupancy grid (rooms x dates + daily occupancy metrics).
+         */
+        get: operations["getOccupancyCalendar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/properties/{property_id}/pms/reservations/": {
         parameters: {
             query?: never;
@@ -357,6 +397,114 @@ export interface paths {
          * @description List reservations for this property.
          */
         get: operations["listPmsReservations"];
+        put?: never;
+        /**
+         * Create Reservation
+         * @description Create a reservation and post initial room & city-tax charges to its folio.
+         */
+        post: operations["createReservation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/properties/{property_id}/pms/reservations/{reservation_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Reservation
+         * @description Update guest info, room assignment, dates, nightly rate, or status.
+         */
+        patch: operations["updateReservation"];
+        trace?: never;
+    };
+    "/api/properties/{property_id}/pms/reservations/{reservation_id}/check-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check In Reservation
+         * @description Check in a confirmed guest (requires clean assigned room).
+         */
+        post: operations["checkInReservation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/properties/{property_id}/pms/reservations/{reservation_id}/check-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check Out Reservation
+         * @description Check out an in-house guest, mark room dirty, and open Housekeeping ticket.
+         */
+        post: operations["checkOutReservation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/properties/{property_id}/pms/reservations/{reservation_id}/folio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Reservation Folio
+         * @description Retrieve a reservation's guest bill (charges, payments, and balance due).
+         */
+        get: operations["getReservationFolio"];
+        put?: never;
+        /**
+         * Post Folio Transaction
+         * @description Post a charge (minibar, F&B, etc.) or payment (cash, Visa/MC/Amex/PagoBANCOMAT, etc.).
+         */
+        post: operations["postFolioTransaction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/properties/{property_id}/pms/revenue/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Revenue Summary
+         * @description Return Revenue, ADR, RevPAR, Cash vs Card/Brand breakdown, and Channel mix.
+         */
+        get: operations["getRevenueSummary"];
         put?: never;
         post?: never;
         delete?: never;
@@ -710,6 +858,40 @@ export interface components {
             /** Valid To */
             valid_to?: string | null;
         };
+        /**
+         * CardBrand
+         * @enum {string}
+         */
+        CardBrand: "visa" | "mastercard" | "amex" | "pagobancomat" | "other";
+        /** CardBrandBreakdownResponse */
+        CardBrandBreakdownResponse: {
+            brand: components["schemas"]["CardBrand"];
+            /** Label */
+            label: string;
+            /** Transaction Count */
+            transaction_count: number;
+            /** Total Amount */
+            total_amount: string;
+        };
+        /** ChannelRevenueResponse */
+        ChannelRevenueResponse: {
+            source: components["schemas"]["ReservationSource"];
+            /** Label */
+            label: string;
+            /** Reservation Count */
+            reservation_count: number;
+            /** Room Nights */
+            room_nights: number;
+            /** Room Revenue */
+            room_revenue: string;
+            /** Adr */
+            adr: string;
+        };
+        /**
+         * ChargeCategory
+         * @enum {string}
+         */
+        ChargeCategory: "room" | "breakfast" | "fnb" | "minibar" | "spa" | "city_tax" | "late_checkout" | "other";
         /** ChatMessageResponse */
         ChatMessageResponse: {
             /**
@@ -781,6 +963,11 @@ export interface components {
              */
             include_expired: boolean;
         };
+        /** CheckInRequest */
+        CheckInRequest: {
+            /** Room Number */
+            room_number?: string | null;
+        };
         /** CitationResponse */
         CitationResponse: {
             /** Chunk Id */
@@ -826,6 +1013,22 @@ export interface components {
         CsrfTokenResponse: {
             /** Csrf Token */
             csrf_token: string;
+        };
+        /** DailyOccupancyResponse */
+        DailyOccupancyResponse: {
+            /**
+             * Stay Date
+             * Format: date
+             */
+            stay_date: string;
+            /** Occupied Rooms */
+            occupied_rooms: number;
+            /** Total Rooms */
+            total_rooms: number;
+            /** Occupancy Pct */
+            occupancy_pct: number;
+            /** Room Revenue */
+            room_revenue: string;
         };
         /** DepartmentVolumeItem */
         DepartmentVolumeItem: {
@@ -904,6 +1107,83 @@ export interface components {
             /** Valid To */
             valid_to?: string | null;
         };
+        /**
+         * FolioEntryType
+         * @enum {string}
+         */
+        FolioEntryType: "charge" | "payment";
+        /** FolioTransactionCreateRequest */
+        FolioTransactionCreateRequest: {
+            entry_type: components["schemas"]["FolioEntryType"];
+            /** Amount */
+            amount: number | string;
+            /** Description */
+            description: string;
+            charge_category?: components["schemas"]["ChargeCategory"] | null;
+            payment_method?: components["schemas"]["PaymentMethod"] | null;
+            card_brand?: components["schemas"]["CardBrand"] | null;
+        };
+        /** FolioTransactionResponse */
+        FolioTransactionResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Property Id
+             * Format: uuid
+             */
+            property_id: string;
+            /**
+             * Reservation Id
+             * Format: uuid
+             */
+            reservation_id: string;
+            entry_type: components["schemas"]["FolioEntryType"];
+            charge_category: components["schemas"]["ChargeCategory"] | null;
+            payment_method: components["schemas"]["PaymentMethod"] | null;
+            card_brand: components["schemas"]["CardBrand"] | null;
+            /** Description */
+            description: string;
+            /** Amount */
+            amount: string;
+            /** Posted By */
+            posted_by: string | null;
+            /**
+             * Posted At
+             * Format: date-time
+             */
+            posted_at: string;
+        };
+        /** FrontDeskTodayResponse */
+        FrontDeskTodayResponse: {
+            /**
+             * Business Date
+             * Format: date
+             */
+            business_date: string;
+            /** Total Rooms */
+            total_rooms: number;
+            /** Occupied Rooms */
+            occupied_rooms: number;
+            /** Available Clean Rooms */
+            available_clean_rooms: number;
+            /** Occupancy Pct */
+            occupancy_pct: number;
+            /** Adr Today */
+            adr_today: string;
+            /** Revpar Today */
+            revpar_today: string;
+            /** Expected Room Revenue Today */
+            expected_room_revenue_today: string;
+            /** Arrivals */
+            arrivals: components["schemas"]["ReservationResponse"][];
+            /** In House */
+            in_house: components["schemas"]["ReservationResponse"][];
+            /** Departures */
+            departures: components["schemas"]["ReservationResponse"][];
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -941,6 +1221,37 @@ export interface components {
             email: string;
             /** Password */
             password: string;
+        };
+        /** OccupancyCalendarResponse */
+        OccupancyCalendarResponse: {
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /** Days */
+            days: number;
+            /** Rooms */
+            rooms: components["schemas"]["RoomResponse"][];
+            /** Reservations */
+            reservations: components["schemas"]["ReservationResponse"][];
+            /** Daily Occupancy */
+            daily_occupancy: components["schemas"]["DailyOccupancyResponse"][];
+        };
+        /**
+         * PaymentMethod
+         * @enum {string}
+         */
+        PaymentMethod: "cash" | "card" | "bank_transfer" | "agency_voucher";
+        /** PaymentMethodBreakdownResponse */
+        PaymentMethodBreakdownResponse: {
+            method: components["schemas"]["PaymentMethod"];
+            /** Label */
+            label: string;
+            /** Transaction Count */
+            transaction_count: number;
+            /** Total Amount */
+            total_amount: string;
         };
         /** PropertyCreateRequest */
         PropertyCreateRequest: {
@@ -1057,6 +1368,91 @@ export interface components {
              */
             created_at: string;
         };
+        /** RecentPaymentResponse */
+        RecentPaymentResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Reservation Id
+             * Format: uuid
+             */
+            reservation_id: string;
+            /** Guest Name */
+            guest_name: string;
+            /** Room Number */
+            room_number: string | null;
+            payment_method: components["schemas"]["PaymentMethod"];
+            card_brand: components["schemas"]["CardBrand"] | null;
+            /** Description */
+            description: string;
+            /** Amount */
+            amount: string;
+            /**
+             * Posted At
+             * Format: date-time
+             */
+            posted_at: string;
+        };
+        /** ReservationCreateRequest */
+        ReservationCreateRequest: {
+            /** Guest Name */
+            guest_name: string;
+            /** Guest Email */
+            guest_email?: string | null;
+            /** Guest Phone */
+            guest_phone?: string | null;
+            /**
+             * Adults
+             * @default 2
+             */
+            adults: number;
+            /**
+             * Children
+             * @default 0
+             */
+            children: number;
+            /** Room Number */
+            room_number?: string | null;
+            /** Room Id */
+            room_id?: string | null;
+            /**
+             * Check In
+             * Format: date
+             */
+            check_in: string;
+            /**
+             * Check Out
+             * Format: date
+             */
+            check_out: string;
+            /** @default direct */
+            source: components["schemas"]["ReservationSource"];
+            /** Partner Name */
+            partner_name?: string | null;
+            /**
+             * Rate Plan
+             * @default BAR
+             */
+            rate_plan: string;
+            /** Nightly Rate */
+            nightly_rate?: number | string | null;
+            /**
+             * City Tax Per Night
+             * @default 7.00
+             */
+            city_tax_per_night: number | string;
+            /** Notes */
+            notes?: string | null;
+        };
+        /** ReservationFolioResponse */
+        ReservationFolioResponse: {
+            reservation: components["schemas"]["ReservationResponse"];
+            /** Entries */
+            entries: components["schemas"]["FolioTransactionResponse"][];
+        };
         /** ReservationResponse */
         ReservationResponse: {
             /**
@@ -1071,6 +1467,14 @@ export interface components {
             property_id: string;
             /** Guest Name */
             guest_name: string;
+            /** Guest Email */
+            guest_email: string | null;
+            /** Guest Phone */
+            guest_phone: string | null;
+            /** Adults */
+            adults: number;
+            /** Children */
+            children: number;
             /** Room Id */
             room_id: string | null;
             /** Room Number */
@@ -1085,11 +1489,23 @@ export interface components {
              * Format: date
              */
             check_out: string;
+            /** Nights */
+            nights: number;
             source: components["schemas"]["ReservationSource"];
             /** Partner Name */
             partner_name: string | null;
             /** Rate Plan */
             rate_plan: string;
+            /** Nightly Rate */
+            nightly_rate: string;
+            /** City Tax Per Night */
+            city_tax_per_night: string;
+            /** Total Charges */
+            total_charges: string;
+            /** Total Paid */
+            total_paid: string;
+            /** Balance Due */
+            balance_due: string;
             /** Notes */
             notes: string | null;
             status: components["schemas"]["ReservationStatus"];
@@ -1108,7 +1524,79 @@ export interface components {
          * ReservationStatus
          * @enum {string}
          */
-        ReservationStatus: "confirmed" | "checked_in" | "checked_out";
+        ReservationStatus: "confirmed" | "checked_in" | "checked_out" | "cancelled" | "no_show";
+        /** ReservationUpdateRequest */
+        ReservationUpdateRequest: {
+            /** Guest Name */
+            guest_name?: string | null;
+            /** Guest Email */
+            guest_email?: string | null;
+            /** Guest Phone */
+            guest_phone?: string | null;
+            /** Adults */
+            adults?: number | null;
+            /** Children */
+            children?: number | null;
+            /** Room Number */
+            room_number?: string | null;
+            /** Check In */
+            check_in?: string | null;
+            /** Check Out */
+            check_out?: string | null;
+            source?: components["schemas"]["ReservationSource"] | null;
+            /** Partner Name */
+            partner_name?: string | null;
+            /** Rate Plan */
+            rate_plan?: string | null;
+            /** Nightly Rate */
+            nightly_rate?: number | string | null;
+            /** Notes */
+            notes?: string | null;
+            status?: components["schemas"]["ReservationStatus"] | null;
+        };
+        /** RevenueSummaryResponse */
+        RevenueSummaryResponse: {
+            /** Period Days */
+            period_days: number;
+            /**
+             * Start Date
+             * Format: date
+             */
+            start_date: string;
+            /**
+             * End Date
+             * Format: date
+             */
+            end_date: string;
+            /** Total Room Revenue */
+            total_room_revenue: string;
+            /** Total Extras Revenue */
+            total_extras_revenue: string;
+            /** Total City Tax */
+            total_city_tax: string;
+            /** Total Collected */
+            total_collected: string;
+            /** Open Balance */
+            open_balance: string;
+            /** Occupied Room Nights */
+            occupied_room_nights: number;
+            /** Available Room Nights */
+            available_room_nights: number;
+            /** Occupancy Pct */
+            occupancy_pct: number;
+            /** Adr */
+            adr: string;
+            /** Revpar */
+            revpar: string;
+            /** Payments By Method */
+            payments_by_method: components["schemas"]["PaymentMethodBreakdownResponse"][];
+            /** Card Brand Breakdown */
+            card_brand_breakdown: components["schemas"]["CardBrandBreakdownResponse"][];
+            /** Revenue By Source */
+            revenue_by_source: components["schemas"]["ChannelRevenueResponse"][];
+            /** Recent Payments */
+            recent_payments: components["schemas"]["RecentPaymentResponse"][];
+        };
         /**
          * Role
          * @enum {string}
@@ -2002,6 +2490,73 @@ export interface operations {
             };
         };
     };
+    getFrontDeskToday: {
+        parameters: {
+            query?: {
+                target_date?: string | null;
+            };
+            header?: never;
+            path: {
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FrontDeskTodayResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getOccupancyCalendar: {
+        parameters: {
+            query?: {
+                start_date?: string | null;
+                days?: number;
+            };
+            header?: never;
+            path: {
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OccupancyCalendarResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     listPmsReservations: {
         parameters: {
             query?: {
@@ -2023,6 +2578,246 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReservationResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createReservation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReservationCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReservationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateReservation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reservation_id: string;
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReservationUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReservationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    checkInReservation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reservation_id: string;
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CheckInRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReservationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    checkOutReservation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reservation_id: string;
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReservationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getReservationFolio: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reservation_id: string;
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReservationFolioResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    postFolioTransaction: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reservation_id: string;
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FolioTransactionCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolioTransactionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getRevenueSummary: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path: {
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevenueSummaryResponse"];
                 };
             };
             /** @description Validation Error */

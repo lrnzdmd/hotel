@@ -108,7 +108,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       POSTGRES_PASSWORD: ci-postgres-password-only
-      SESSION_SECRET: ci-airgap-verification-secret-at-least-32-chars
+      SESSION_SECRET: ci-airgap-verification-secret-at-least-32-chars # gitleaks:allow
     steps:
       - uses: actions/checkout@v4
 

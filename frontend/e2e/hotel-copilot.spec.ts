@@ -15,11 +15,13 @@ test.describe("Hotel Copilot End-to-End Flow", () => {
     await page.getByRole("button", { name: "Accedi" }).click();
 
     await expect(page.getByRole("heading", { name: "Grand Hotel Aurora" })).toBeVisible();
-    // RBAC check: Front Desk does NOT see Management Insights or Contratti B2B
+    await expect(page.getByRole("heading", { name: "Front Desk Giornaliero" })).toBeVisible();
+    // RBAC check: Front Desk does NOT see Management Insights
     await expect(page.getByRole("button", { name: "Management Insights" })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Contratti B2B" })).toHaveCount(0);
 
-    // 2. Ask Desk Copilot to move Mario Rossi from 203 -> 305
+    // 2. Open Desk Copilot and ask to move Mario Rossi from 203 -> 305
+    await page.getByRole("button", { name: "Desk Copilot" }).click();
+    await expect(page.getByRole("button", { name: "Contratti B2B" })).toHaveCount(0);
     const chatInput = page.getByLabel("Chiedi a Desk Copilot");
     await chatInput.fill("Sposta Mario Rossi dalla 203 in una camera pulita stessa categoria");
     await page.getByRole("button", { name: "Invia" }).click();
@@ -58,6 +60,7 @@ test.describe("Hotel Copilot End-to-End Flow", () => {
     await expect(page.getByRole("heading", { name: "Grand Hotel Aurora" })).toBeVisible();
 
     // 6. Verify Back Office can query active TO contract Alpitour 2026 & open PDF viewer
+    await page.getByRole("button", { name: "Desk Copilot" }).click();
     await page.getByRole("button", { name: "Contratti B2B" }).click();
     await page
       .getByLabel("Chiedi a Desk Copilot")

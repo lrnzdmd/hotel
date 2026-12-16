@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Annotated
 from uuid import UUID
 
@@ -6,14 +7,30 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from app.api.deps import PropertyContext, get_property_context
 from app.models.enums import ReservationStatus, TicketDepartment, TicketStatus
 from app.schemas.pms import (
+    CardBrandBreakdownResponse,
+    ChannelRevenueResponse,
+    CheckInRequest,
+    DailyOccupancyResponse,
+    FolioTransactionCreateRequest,
+    FolioTransactionResponse,
+    FrontDeskTodayResponse,
+    OccupancyCalendarResponse,
+    PaymentMethodBreakdownResponse,
+    RecentPaymentResponse,
+    ReservationCreateRequest,
+    ReservationFolioResponse,
     ReservationResponse,
+    ReservationUpdateRequest,
+    RevenueSummaryResponse,
     RoomHousekeepingUpdateRequest,
     RoomResponse,
     ServiceTicketResponse,
     TicketStatusUpdateRequest,
 )
 from app.services.pms import (
+    FolioTransactionDTO,
     PMSAdapter,
+    PMSConflictError,
     PMSNotFoundError,
     ReservationDTO,
     RoomDTO,
@@ -29,13 +46,23 @@ def _map_reservation(dto: ReservationDTO) -> ReservationResponse:
         id=dto.id,
         property_id=dto.property_id,
         guest_name=dto.guest_name,
+        guest_email=dto.guest_email,
+        guest_phone=dto.guest_phone,
+        adults=dto.adults,
+        children=dto.children,
         room_id=dto.room_id,
         room_number=dto.room_number,
         check_in=dto.check_in,
         check_out=dto.check_out,
+        nights=dto.nights,
         source=dto.source,
         partner_name=dto.partner_name,
         rate_plan=dto.rate_plan,
+        nightly_rate=dto.nightly_rate,
+        city_tax_per_night=dto.city_tax_per_night,
+        total_charges=dto.total_charges,
+        total_paid=dto.total_paid,
+        balance_due=dto.balance_due,
         notes=dto.notes,
         status=dto.status,
         created_at=dto.created_at,
@@ -71,6 +98,22 @@ def _map_ticket(dto: TicketDTO) -> ServiceTicketResponse:
         status=dto.status,
         created_by=dto.created_by,
         created_at=dto.created_at,
+    )
+
+
+def _map_folio_entry(dto: FolioTransactionDTO) -> FolioTransactionResponse:
+    return FolioTransactionResponse(
+        id=dto.id,
+        property_id=dto.property_id,
+        reservation_id=dto.reservation_id,
+        entry_type=dto.entry_type,
+        charge_category=dto.charge_category,
+        payment_method=dto.payment_method,
+        card_brand=dto.card_brand,
+        description=dto.description,
+        amount=dto.amount,
+        posted_by=dto.posted_by,
+        posted_at=dto.posted_at,
     )
 
 
@@ -122,6 +165,64 @@ async def update_room_housekeeping(
 
 
 @router.get(
+    "/front-desk/today",
+    response_model=FrontDeskTodayResponse,
+    operation_id="getFrontDeskToday",
+)
+async def get_front_desk_today(
+    ctx: Annotated[PropertyContext, Depends(get_property_context)],
+    pms: Annotated[PMSAdapter, Depends(get_pms_adapter)],
+    target_date: date | None = None,
+) -> FrontDeskTodayResponse:
+    """Return daily Arrivals, In-House, Departures, and Occupancy/ADR/RevPAR KPIs."""
+    dto = await pms.get_front_desk_today(ctx.property_id, target_date=target_date)
+    return FrontDeskTodayResponse(
+        business_date=dto.business_date,
+        total_rooms=dto.total_rooms,
+        occupied_rooms=dto.occupied_rooms,
+        available_clean_rooms=dto.available_clean_rooms,
+        occupancy_pct=dto.occupancy_pct,
+        adr_today=dto.adr_today,
+        revpar_today=dto.revpar_today,
+        expected_room_revenue_today=dto.expected_room_revenue_today,
+        arrivals=[_map_reservation(r) for r in dto.arrivals],
+        in_house=[_map_reservation(r) for r in dto.in_house],
+        departures=[_map_reservation(r) for r in dto.departures],
+    )
+
+
+@router.get(
+    "/calendar",
+    response_model=OccupancyCalendarResponse,
+    operation_id="getOccupancyCalendar",
+)
+async def get_occupancy_calendar(
+    ctx: Annotated[PropertyContext, Depends(get_property_context)],
+    pms: Annotated[PMSAdapter, Depends(get_pms_adapter)],
+    start_date: date | None = None,
+    days: Annotated[int, Query(ge=1, le=31)] = 14,
+) -> OccupancyCalendarResponse:
+    """Return Tape Chart occupancy grid (rooms x dates + daily occupancy metrics)."""
+    cal = await pms.get_occupancy_calendar(ctx.property_id, start_date=start_date, days=days)
+    return OccupancyCalendarResponse(
+        start_date=cal.start_date,
+        days=cal.days,
+        rooms=[_map_room(r) for r in cal.rooms],
+        reservations=[_map_reservation(r) for r in cal.reservations],
+        daily_occupancy=[
+            DailyOccupancyResponse(
+                stay_date=d.stay_date,
+                occupied_rooms=d.occupied_rooms,
+                total_rooms=d.total_rooms,
+                occupancy_pct=d.occupancy_pct,
+                room_revenue=d.room_revenue,
+            )
+            for d in cal.daily_occupancy
+        ],
+    )
+
+
+@router.get(
     "/reservations/",
     response_model=list[ReservationResponse],
     operation_id="listPmsReservations",
@@ -139,6 +240,258 @@ async def list_pms_reservations(
         room_number=room_number,
     )
     return [_map_reservation(r) for r in reservations]
+
+
+@router.post(
+    "/reservations/",
+    response_model=ReservationResponse,
+    status_code=status.HTTP_201_CREATED,
+    operation_id="createReservation",
+)
+async def create_reservation(
+    body: ReservationCreateRequest,
+    ctx: Annotated[PropertyContext, Depends(get_property_context)],
+    pms: Annotated[PMSAdapter, Depends(get_pms_adapter)],
+) -> ReservationResponse:
+    """Create a reservation and post initial room & city-tax charges to its folio."""
+    try:
+        dto = await pms.create_reservation(
+            ctx.property_id,
+            guest_name=body.guest_name,
+            check_in=body.check_in,
+            check_out=body.check_out,
+            room_number=body.room_number,
+            room_id=body.room_id,
+            guest_email=body.guest_email,
+            guest_phone=body.guest_phone,
+            adults=body.adults,
+            children=body.children,
+            source=body.source,
+            partner_name=body.partner_name,
+            rate_plan=body.rate_plan,
+            nightly_rate=body.nightly_rate,
+            city_tax_per_night=body.city_tax_per_night,
+            notes=body.notes,
+            actor_user_id=ctx.user.id,
+        )
+    except PMSNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PMSConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    return _map_reservation(dto)
+
+
+@router.patch(
+    "/reservations/{reservation_id}",
+    response_model=ReservationResponse,
+    operation_id="updateReservation",
+)
+async def update_reservation(
+    reservation_id: UUID,
+    body: ReservationUpdateRequest,
+    ctx: Annotated[PropertyContext, Depends(get_property_context)],
+    pms: Annotated[PMSAdapter, Depends(get_pms_adapter)],
+) -> ReservationResponse:
+    """Update guest info, room assignment, dates, nightly rate, or status."""
+    try:
+        dto = await pms.update_reservation(
+            ctx.property_id,
+            reservation_id,
+            guest_name=body.guest_name,
+            guest_email=body.guest_email,
+            guest_phone=body.guest_phone,
+            adults=body.adults,
+            children=body.children,
+            room_number=body.room_number,
+            check_in=body.check_in,
+            check_out=body.check_out,
+            source=body.source,
+            partner_name=body.partner_name,
+            rate_plan=body.rate_plan,
+            nightly_rate=body.nightly_rate,
+            notes=body.notes,
+            status=body.status,
+        )
+    except PMSNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PMSConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    return _map_reservation(dto)
+
+
+@router.post(
+    "/reservations/{reservation_id}/check-in",
+    response_model=ReservationResponse,
+    operation_id="checkInReservation",
+)
+async def check_in_reservation(
+    reservation_id: UUID,
+    ctx: Annotated[PropertyContext, Depends(get_property_context)],
+    pms: Annotated[PMSAdapter, Depends(get_pms_adapter)],
+    body: CheckInRequest | None = None,
+) -> ReservationResponse:
+    """Check in a confirmed guest (requires clean assigned room)."""
+    try:
+        dto = await pms.check_in_reservation(
+            ctx.property_id,
+            reservation_id,
+            actor_user_id=ctx.user.id,
+            room_number=body.room_number if body else None,
+        )
+    except PMSNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PMSConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    return _map_reservation(dto)
+
+
+@router.post(
+    "/reservations/{reservation_id}/check-out",
+    response_model=ReservationResponse,
+    operation_id="checkOutReservation",
+)
+async def check_out_reservation(
+    reservation_id: UUID,
+    ctx: Annotated[PropertyContext, Depends(get_property_context)],
+    pms: Annotated[PMSAdapter, Depends(get_pms_adapter)],
+) -> ReservationResponse:
+    """Check out an in-house guest, mark room dirty, and open Housekeeping ticket."""
+    try:
+        dto = await pms.check_out_reservation(
+            ctx.property_id,
+            reservation_id,
+            actor_user_id=ctx.user.id,
+        )
+    except PMSNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PMSConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    return _map_reservation(dto)
+
+
+@router.get(
+    "/reservations/{reservation_id}/folio",
+    response_model=ReservationFolioResponse,
+    operation_id="getReservationFolio",
+)
+async def get_reservation_folio(
+    reservation_id: UUID,
+    ctx: Annotated[PropertyContext, Depends(get_property_context)],
+    pms: Annotated[PMSAdapter, Depends(get_pms_adapter)],
+) -> ReservationFolioResponse:
+    """Retrieve a reservation's guest bill (charges, payments, and balance due)."""
+    try:
+        folio = await pms.get_reservation_folio(ctx.property_id, reservation_id)
+    except PMSNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return ReservationFolioResponse(
+        reservation=_map_reservation(folio.reservation),
+        entries=[_map_folio_entry(e) for e in folio.entries],
+    )
+
+
+@router.post(
+    "/reservations/{reservation_id}/folio",
+    response_model=FolioTransactionResponse,
+    status_code=status.HTTP_201_CREATED,
+    operation_id="postFolioTransaction",
+)
+async def post_folio_transaction(
+    reservation_id: UUID,
+    body: FolioTransactionCreateRequest,
+    ctx: Annotated[PropertyContext, Depends(get_property_context)],
+    pms: Annotated[PMSAdapter, Depends(get_pms_adapter)],
+) -> FolioTransactionResponse:
+    """Post a charge (minibar, F&B, etc.) or payment (cash, Visa/MC/Amex/PagoBANCOMAT, etc.)."""
+    try:
+        entry = await pms.post_folio_transaction(
+            ctx.property_id,
+            reservation_id,
+            entry_type=body.entry_type,
+            amount=body.amount,
+            description=body.description,
+            charge_category=body.charge_category,
+            payment_method=body.payment_method,
+            card_brand=body.card_brand,
+            actor_user_id=ctx.user.id,
+        )
+    except PMSNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PMSConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    return _map_folio_entry(entry)
+
+
+@router.get(
+    "/revenue/summary",
+    response_model=RevenueSummaryResponse,
+    operation_id="getRevenueSummary",
+)
+async def get_revenue_summary(
+    ctx: Annotated[PropertyContext, Depends(get_property_context)],
+    pms: Annotated[PMSAdapter, Depends(get_pms_adapter)],
+    days: Annotated[int, Query(ge=1, le=365)] = 30,
+) -> RevenueSummaryResponse:
+    """Return Revenue, ADR, RevPAR, Cash vs Card/Brand breakdown, and Channel mix."""
+    summary = await pms.get_revenue_summary(ctx.property_id, days=days)
+    return RevenueSummaryResponse(
+        period_days=summary.period_days,
+        start_date=summary.start_date,
+        end_date=summary.end_date,
+        total_room_revenue=summary.total_room_revenue,
+        total_extras_revenue=summary.total_extras_revenue,
+        total_city_tax=summary.total_city_tax,
+        total_collected=summary.total_collected,
+        open_balance=summary.open_balance,
+        occupied_room_nights=summary.occupied_room_nights,
+        available_room_nights=summary.available_room_nights,
+        occupancy_pct=summary.occupancy_pct,
+        adr=summary.adr,
+        revpar=summary.revpar,
+        payments_by_method=[
+            PaymentMethodBreakdownResponse(
+                method=p.method,
+                label=p.label,
+                transaction_count=p.transaction_count,
+                total_amount=p.total_amount,
+            )
+            for p in summary.payments_by_method
+        ],
+        card_brand_breakdown=[
+            CardBrandBreakdownResponse(
+                brand=b.brand,
+                label=b.label,
+                transaction_count=b.transaction_count,
+                total_amount=b.total_amount,
+            )
+            for b in summary.card_brand_breakdown
+        ],
+        revenue_by_source=[
+            ChannelRevenueResponse(
+                source=c.source,
+                label=c.label,
+                reservation_count=c.reservation_count,
+                room_nights=c.room_nights,
+                room_revenue=c.room_revenue,
+                adr=c.adr,
+            )
+            for c in summary.revenue_by_source
+        ],
+        recent_payments=[
+            RecentPaymentResponse(
+                id=rp.id,
+                reservation_id=rp.reservation_id,
+                guest_name=rp.guest_name,
+                room_number=rp.room_number,
+                payment_method=rp.payment_method,
+                card_brand=rp.card_brand,
+                description=rp.description,
+                amount=rp.amount,
+                posted_at=rp.posted_at,
+            )
+            for rp in summary.recent_payments
+        ],
+    )
 
 
 @router.get(

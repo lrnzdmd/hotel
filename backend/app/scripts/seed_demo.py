@@ -25,9 +25,13 @@ from app.core.database import async_session_factory
 from app.core.security import hash_password
 from app.models.document import Document
 from app.models.enums import (
+    CardBrand,
+    ChargeCategory,
     DocumentCategory,
     DocumentStatus,
+    FolioEntryType,
     HousekeepingStatus,
+    PaymentMethod,
     ReservationSource,
     ReservationStatus,
     Role,
@@ -36,7 +40,7 @@ from app.models.enums import (
     TicketPriority,
     TicketStatus,
 )
-from app.models.pms import Reservation, Room, ServiceTicket
+from app.models.pms import FolioTransaction, Reservation, Room, ServiceTicket
 from app.models.property import Membership, Property
 from app.models.user import User
 from app.services.embeddings import (
@@ -399,79 +403,380 @@ async def seed_demo_data(
             base_rate=Decimal(rate),
         )
 
-    # Seed realistic reservations on Aurora & Villa Sole (idempotent by guest_name + property)
-    demo_reservations = [
-        (
-            aurora.id,
-            "Mario Rossi",
-            aurora_rooms["203"].id,
-            today - timedelta(days=1),
-            today + timedelta(days=2),
-            ReservationSource.DIRECT,
-            None,
-            "BB_FLEX",
-            "Preferenza camera silenziosa piano alto. Ha segnalato rumore condizionatore.",
-            ReservationStatus.CHECKED_IN,
+    # Seed realistic reservations & folio transactions on Aurora & Villa Sole (idempotent)
+    @dataclass(frozen=True, slots=True)
+    class _DemoResSpec:
+        property_id: UUID
+        guest_name: str
+        guest_email: str
+        guest_phone: str
+        adults: int
+        room_id: UUID
+        check_in: date
+        check_out: date
+        source: ReservationSource
+        partner_name: str | None
+        rate_plan: str
+        nightly_rate: Decimal
+        notes: str | None
+        status: ReservationStatus
+        extra_charges: list[tuple[ChargeCategory, str, Decimal]]
+        payments: list[tuple[PaymentMethod, CardBrand | None, str, Decimal]]
+
+    demo_reservations: list[_DemoResSpec] = [
+        _DemoResSpec(
+            property_id=aurora.id,
+            guest_name="Mario Rossi",
+            guest_email="mario.rossi@example.it",
+            guest_phone="+39 347 1122334",
+            adults=2,
+            room_id=aurora_rooms["203"].id,
+            check_in=today - timedelta(days=1),
+            check_out=today + timedelta(days=2),
+            source=ReservationSource.DIRECT,
+            partner_name=None,
+            rate_plan="BB_FLEX",
+            nightly_rate=Decimal("185.00"),
+            notes="Preferenza camera silenziosa piano alto. Ha segnalato rumore condizionatore.",
+            status=ReservationStatus.CHECKED_IN,
+            extra_charges=[(ChargeCategory.MINIBAR, "Minibar acqua & snack", Decimal("18.00"))],
+            payments=[
+                (
+                    PaymentMethod.CARD,
+                    CardBrand.VISA,
+                    "Acconto carta Visa **** 4821",
+                    Decimal("200.00"),
+                )
+            ],
         ),
-        (
-            aurora.id,
-            "Laura & Marco Bianchi",
-            aurora_rooms["201"].id,
-            today - timedelta(days=2),
-            today + timedelta(days=1),
-            ReservationSource.TO,
-            "Alpitour",
-            "ALPITOUR-NET-2026",
-            "Mezza pensione inclusa",
-            ReservationStatus.CHECKED_IN,
+        _DemoResSpec(
+            property_id=aurora.id,
+            guest_name="Laura & Marco Bianchi",
+            guest_email="bianchi.family@example.it",
+            guest_phone="+39 339 9988776",
+            adults=2,
+            room_id=aurora_rooms["201"].id,
+            check_in=today - timedelta(days=2),
+            check_out=today + timedelta(days=1),
+            source=ReservationSource.TO,
+            partner_name="Alpitour",
+            rate_plan="ALPITOUR-NET-2026",
+            nightly_rate=Decimal("118.00"),
+            notes="Mezza pensione inclusa · Allotment Alpitour",
+            status=ReservationStatus.CHECKED_IN,
+            extra_charges=[(ChargeCategory.FNB, "Cena & vini extra ristorante", Decimal("64.00"))],
+            payments=[
+                (
+                    PaymentMethod.AGENCY_VOUCHER,
+                    None,
+                    "Voucher Alpitour soggiorno 3 notti",
+                    Decimal("354.00"),
+                ),
+                (PaymentMethod.CASH, None, "Saldo extra + tassa in contanti", Decimal("50.00")),
+            ],
         ),
-        (
-            aurora.id,
-            "James Miller",
-            aurora_rooms["301"].id,
-            today,
-            today + timedelta(days=3),
-            ReservationSource.CORPORATE,
-            "Acme Corp",
-            "ACME_LRA_2026",
-            "Early check-in richiesto",
-            ReservationStatus.CHECKED_IN,
+        _DemoResSpec(
+            property_id=aurora.id,
+            guest_name="James Miller",
+            guest_email="j.miller@acmecorp.com",
+            guest_phone="+1 415 555 0199",
+            adults=1,
+            room_id=aurora_rooms["301"].id,
+            check_in=today - timedelta(days=1),
+            check_out=today + timedelta(days=3),
+            source=ReservationSource.CORPORATE,
+            partner_name="Acme Corp",
+            rate_plan="ACME_LRA_2026",
+            nightly_rate=Decimal("185.00"),
+            notes="Early check-in richiesto · Fattura corporate 30gg",
+            status=ReservationStatus.CHECKED_IN,
+            extra_charges=[(ChargeCategory.SPA, "Ingresso Spa serale", Decimal("45.00"))],
+            payments=[
+                (
+                    PaymentMethod.CARD,
+                    CardBrand.AMEX,
+                    "Preautorizzazione / incasso Amex **** 1004",
+                    Decimal("400.00"),
+                )
+            ],
         ),
-        (
-            sole.id,
-            "Chiara Lombardi",
-            sole_rooms["201"].id,
-            today,
-            today + timedelta(days=2),
-            ReservationSource.OTA,
-            "Booking.com",
-            "BAR_RO",
-            "Vista lago",
-            ReservationStatus.CHECKED_IN,
+        _DemoResSpec(
+            property_id=aurora.id,
+            guest_name="Marco De Luca",
+            guest_email="m.deluca@example.it",
+            guest_phone="+39 320 4455667",
+            adults=2,
+            room_id=aurora_rooms["204"].id,
+            check_in=today - timedelta(days=1),
+            check_out=today + timedelta(days=1),
+            source=ReservationSource.OTA,
+            partner_name="Booking.com",
+            rate_plan="BAR_BB",
+            nightly_rate=Decimal("240.00"),
+            notes="Culla non necessaria, cuscini anallergici",
+            status=ReservationStatus.CHECKED_IN,
+            extra_charges=[],
+            payments=[
+                (
+                    PaymentMethod.CARD,
+                    CardBrand.MASTERCARD,
+                    "Carta Mastercard **** 7712",
+                    Decimal("240.00"),
+                )
+            ],
+        ),
+        # Departures today
+        _DemoResSpec(
+            property_id=aurora.id,
+            guest_name="Elena Greco",
+            guest_email="elena.greco@example.it",
+            guest_phone="+39 348 7766554",
+            adults=2,
+            room_id=aurora_rooms["101"].id,
+            check_in=today - timedelta(days=2),
+            check_out=today,
+            source=ReservationSource.OTA,
+            partner_name="Expedia",
+            rate_plan="NON_REFUNDABLE",
+            nightly_rate=Decimal("180.00"),
+            notes="Partenza ore 10:30 · Richiesta fattura",
+            status=ReservationStatus.CHECKED_IN,
+            extra_charges=[(ChargeCategory.BREAKFAST, "Room service colazione", Decimal("24.00"))],
+            payments=[
+                (
+                    PaymentMethod.CARD,
+                    CardBrand.PAGOBANCOMAT,
+                    "Saldo PagoBANCOMAT POS 01",
+                    Decimal("384.00"),
+                ),
+                (PaymentMethod.CASH, None, "Tassa soggiorno contanti", Decimal("28.00")),
+            ],
+        ),
+        _DemoResSpec(
+            property_id=aurora.id,
+            guest_name="Luca Esposito",
+            guest_email="l.esposito@example.it",
+            guest_phone="+39 333 1234567",
+            adults=1,
+            room_id=aurora_rooms["104"].id,
+            check_in=today - timedelta(days=3),
+            check_out=today,
+            source=ReservationSource.DIRECT,
+            partner_name=None,
+            rate_plan="BB_FLEX",
+            nightly_rate=Decimal("230.00"),
+            notes="Cliente abituale · Late check-out ore 13:00 omaggio",
+            status=ReservationStatus.CHECKED_IN,
+            extra_charges=[(ChargeCategory.FNB, "Bar aperitivo", Decimal("32.00"))],
+            payments=[
+                (PaymentMethod.BANK_TRANSFER, None, "Bonifico anticipato saldo", Decimal("722.00"))
+            ],
+        ),
+        # Arrivals today
+        _DemoResSpec(
+            property_id=aurora.id,
+            guest_name="Giulia Ferrari",
+            guest_email="giulia.ferrari@example.it",
+            guest_phone="+39 340 8899001",
+            adults=2,
+            room_id=aurora_rooms["102"].id,
+            check_in=today,
+            check_out=today + timedelta(days=3),
+            source=ReservationSource.DIRECT,
+            partner_name=None,
+            rate_plan="BB_FLEX",
+            nightly_rate=Decimal("180.00"),
+            notes="Arrivo previsto ore 15:00",
+            status=ReservationStatus.CONFIRMED,
+            extra_charges=[],
+            payments=[(PaymentMethod.CASH, None, "Caparra contanti al banco", Decimal("150.00"))],
+        ),
+        _DemoResSpec(
+            property_id=aurora.id,
+            guest_name="Hans Weber",
+            guest_email="h.weber@example.de",
+            guest_phone="+49 171 445599",
+            adults=2,
+            room_id=aurora_rooms["202"].id,
+            check_in=today,
+            check_out=today + timedelta(days=2),
+            source=ReservationSource.OTA,
+            partner_name="Booking.com",
+            rate_plan="RO_FLEX",
+            nightly_rate=Decimal("185.00"),
+            notes="Richiesta camera tranquilla lato cortile",
+            status=ReservationStatus.CONFIRMED,
+            extra_charges=[],
+            payments=[],
+        ),
+        _DemoResSpec(
+            property_id=aurora.id,
+            guest_name="Sofia Conti",
+            guest_email="sofia.conti@example.it",
+            guest_phone="+39 349 6655443",
+            adults=2,
+            room_id=aurora_rooms["307"].id,
+            check_in=today,
+            check_out=today + timedelta(days=4),
+            source=ReservationSource.MICE,
+            partner_name="Congresso Moda Milano",
+            rate_plan="MICE_DELUXE",
+            nightly_rate=Decimal("310.00"),
+            notes="VIP relatrice congresso · Bottiglia prosecco in camera",
+            status=ReservationStatus.CONFIRMED,
+            extra_charges=[],
+            payments=[
+                (
+                    PaymentMethod.CARD,
+                    CardBrand.VISA,
+                    "Deposito 1a notte Visa **** 9901",
+                    Decimal("310.00"),
+                )
+            ],
+        ),
+        # Upcoming reservations (Tape Chart coverage across next 10 days, keeping 305 & 401 free!)
+        _DemoResSpec(
+            property_id=aurora.id,
+            guest_name="Claire Moreau",
+            guest_email="c.moreau@example.fr",
+            guest_phone="+33 6 12 34 56 78",
+            adults=2,
+            room_id=aurora_rooms["204"].id,
+            check_in=today + timedelta(days=2),
+            check_out=today + timedelta(days=6),
+            source=ReservationSource.OTA,
+            partner_name="Booking.com",
+            rate_plan="BB_FLEX",
+            nightly_rate=Decimal("245.00"),
+            notes="Anniversario",
+            status=ReservationStatus.CONFIRMED,
+            extra_charges=[],
+            payments=[],
+        ),
+        _DemoResSpec(
+            property_id=aurora.id,
+            guest_name="Gruppo Touring Nord",
+            guest_email="booking@touringnord.it",
+            guest_phone="+39 02 998811",
+            adults=2,
+            room_id=aurora_rooms["102"].id,
+            check_in=today + timedelta(days=4),
+            check_out=today + timedelta(days=8),
+            source=ReservationSource.TO,
+            partner_name="Alpitour",
+            rate_plan="ALPITOUR-NET-2026",
+            nightly_rate=Decimal("118.00"),
+            notes="Allotment gruppo",
+            status=ReservationStatus.CONFIRMED,
+            extra_charges=[],
+            payments=[],
+        ),
+        _DemoResSpec(
+            property_id=sole.id,
+            guest_name="Chiara Lombardi",
+            guest_email="chiara.lombardi@example.it",
+            guest_phone="+39 345 1122000",
+            adults=2,
+            room_id=sole_rooms["201"].id,
+            check_in=today,
+            check_out=today + timedelta(days=2),
+            source=ReservationSource.OTA,
+            partner_name="Booking.com",
+            rate_plan="BAR_RO",
+            nightly_rate=Decimal("205.00"),
+            notes="Vista lago",
+            status=ReservationStatus.CHECKED_IN,
+            extra_charges=[],
+            payments=[
+                (
+                    PaymentMethod.CARD,
+                    CardBrand.MASTERCARD,
+                    "Acconto Mastercard **** 3310",
+                    Decimal("205.00"),
+                )
+            ],
         ),
     ]
-    for prop_id, guest, room_id, ci, co, src, partner, plan, notes, st in demo_reservations:
+
+    for spec in demo_reservations:
         exists = (
             await db.execute(
                 select(Reservation).where(
-                    Reservation.property_id == prop_id,
-                    Reservation.guest_name == guest,
+                    Reservation.property_id == spec.property_id,
+                    Reservation.guest_name == spec.guest_name,
                 )
             )
         ).scalar_one_or_none()
-        if exists is None:
+        if exists is not None:
+            continue
+
+        res = Reservation(
+            property_id=spec.property_id,
+            guest_name=spec.guest_name,
+            guest_email=spec.guest_email,
+            guest_phone=spec.guest_phone,
+            adults=spec.adults,
+            children=0,
+            room_id=spec.room_id,
+            check_in=spec.check_in,
+            check_out=spec.check_out,
+            source=spec.source.value,
+            partner_name=spec.partner_name,
+            rate_plan=spec.rate_plan,
+            nightly_rate=spec.nightly_rate,
+            city_tax_per_night=Decimal("7.00"),
+            notes=spec.notes,
+            status=spec.status.value,
+        )
+        db.add(res)
+        await db.flush()
+
+        nights = max(1, (spec.check_out - spec.check_in).days)
+        db.add(
+            FolioTransaction(
+                property_id=spec.property_id,
+                reservation_id=res.id,
+                entry_type=FolioEntryType.CHARGE.value,
+                charge_category=ChargeCategory.ROOM.value,
+                description=f"Soggiorno {nights} notti ({spec.rate_plan} · €{spec.nightly_rate}/n)",
+                amount=spec.nightly_rate * nights,
+                posted_by=desk_user.id,
+            )
+        )
+        db.add(
+            FolioTransaction(
+                property_id=spec.property_id,
+                reservation_id=res.id,
+                entry_type=FolioEntryType.CHARGE.value,
+                charge_category=ChargeCategory.CITY_TAX.value,
+                description=f"Tassa di soggiorno ({spec.adults} adulti × {nights} notti)",
+                amount=Decimal("7.00") * nights * spec.adults,
+                posted_by=desk_user.id,
+            )
+        )
+        for charge_cat, desc, amt in spec.extra_charges:
             db.add(
-                Reservation(
-                    property_id=prop_id,
-                    guest_name=guest,
-                    room_id=room_id,
-                    check_in=ci,
-                    check_out=co,
-                    source=src.value,
-                    partner_name=partner,
-                    rate_plan=plan,
-                    notes=notes,
-                    status=st.value,
+                FolioTransaction(
+                    property_id=spec.property_id,
+                    reservation_id=res.id,
+                    entry_type=FolioEntryType.CHARGE.value,
+                    charge_category=charge_cat.value,
+                    description=desc,
+                    amount=amt,
+                    posted_by=desk_user.id,
+                )
+            )
+        for pm, brand, desc, amt in spec.payments:
+            db.add(
+                FolioTransaction(
+                    property_id=spec.property_id,
+                    reservation_id=res.id,
+                    entry_type=FolioEntryType.PAYMENT.value,
+                    payment_method=pm.value,
+                    card_brand=brand.value if brand else None,
+                    description=desc,
+                    amount=amt,
+                    posted_by=desk_user.id,
                 )
             )
 
@@ -702,8 +1007,8 @@ async def seed_demo_data(
         ),
     ]
 
-    for spec in demo_docs:
-        await _ensure_pdf_document(db, spec=spec, storage=storage, embedder=embedder)
+    for doc_spec in demo_docs:
+        await _ensure_pdf_document(db, spec=doc_spec, storage=storage, embedder=embedder)
 
     return {
         "properties": 2,

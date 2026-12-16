@@ -30,6 +30,29 @@ export type AuditEventItem = components["schemas"]["AuditEventItem"];
 export type ContractAlertItem = components["schemas"]["ContractAlertItem"];
 export type ShiftVolumeItem = components["schemas"]["ShiftVolumeItem"];
 export type SopGapItem = components["schemas"]["SopGapItem"];
+export type ReservationSource = components["schemas"]["ReservationSource"];
+export type ReservationStatus = components["schemas"]["ReservationStatus"];
+export type ReservationCreateRequest = components["schemas"]["ReservationCreateRequest"];
+export type ReservationUpdateRequest = components["schemas"]["ReservationUpdateRequest"];
+export type FolioEntryType = components["schemas"]["FolioEntryType"];
+export type ChargeCategory = components["schemas"]["ChargeCategory"];
+export type PaymentMethod = components["schemas"]["PaymentMethod"];
+export type CardBrand = components["schemas"]["CardBrand"];
+export type FolioTransactionResponse = components["schemas"]["FolioTransactionResponse"];
+export type FolioTransactionCreateRequest = components["schemas"]["FolioTransactionCreateRequest"];
+export type ReservationFolioResponse = components["schemas"]["ReservationFolioResponse"];
+export type FrontDeskTodayResponse = components["schemas"]["FrontDeskTodayResponse"];
+export type OccupancyCalendarResponse = components["schemas"]["OccupancyCalendarResponse"];
+export type RevenueSummaryResponse = components["schemas"]["RevenueSummaryResponse"];
+
+export function formatEuro(value: string | number): string {
+  const num = typeof value === "string" ? Number(value) : value;
+  if (Number.isNaN(num)) return "€ 0,00";
+  return new Intl.NumberFormat("it-IT", {
+    style: "currency",
+    currency: "EUR",
+  }).format(num);
+}
 
 export type ChatStreamEvent =
   | { event: "session"; data: { session_id: string } }
@@ -413,5 +436,108 @@ export function fetchAuditLog(
   const qs = sp.toString();
   return apiFetch<AuditLogResponse>(
     `/api/properties/${propertyId}/audit/${qs ? `?${qs}` : ""}`,
+  );
+}
+
+export function getFrontDeskToday(
+  propertyId: string,
+  targetDate?: string,
+): Promise<FrontDeskTodayResponse> {
+  const qs = targetDate ? `?target_date=${encodeURIComponent(targetDate)}` : "";
+  return apiFetch<FrontDeskTodayResponse>(
+    `/api/properties/${propertyId}/pms/front-desk/today${qs}`,
+  );
+}
+
+export function getOccupancyCalendar(
+  propertyId: string,
+  params?: { start_date?: string; days?: number },
+): Promise<OccupancyCalendarResponse> {
+  const sp = new URLSearchParams();
+  if (params?.start_date) sp.set("start_date", params.start_date);
+  if (params?.days !== undefined) sp.set("days", String(params.days));
+  const qs = sp.toString();
+  return apiFetch<OccupancyCalendarResponse>(
+    `/api/properties/${propertyId}/pms/calendar${qs ? `?${qs}` : ""}`,
+  );
+}
+
+export function createReservation(
+  propertyId: string,
+  payload: ReservationCreateRequest,
+): Promise<ReservationResponse> {
+  return apiFetch<ReservationResponse>(`/api/properties/${propertyId}/pms/reservations/`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function updateReservation(
+  propertyId: string,
+  reservationId: string,
+  payload: ReservationUpdateRequest,
+): Promise<ReservationResponse> {
+  return apiFetch<ReservationResponse>(
+    `/api/properties/${propertyId}/pms/reservations/${reservationId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function checkInReservation(
+  propertyId: string,
+  reservationId: string,
+  roomNumber?: string,
+): Promise<ReservationResponse> {
+  return apiFetch<ReservationResponse>(
+    `/api/properties/${propertyId}/pms/reservations/${reservationId}/check-in`,
+    {
+      method: "POST",
+      body: JSON.stringify(roomNumber ? { room_number: roomNumber } : {}),
+    },
+  );
+}
+
+export function checkOutReservation(
+  propertyId: string,
+  reservationId: string,
+): Promise<ReservationResponse> {
+  return apiFetch<ReservationResponse>(
+    `/api/properties/${propertyId}/pms/reservations/${reservationId}/check-out`,
+    { method: "POST" },
+  );
+}
+
+export function getReservationFolio(
+  propertyId: string,
+  reservationId: string,
+): Promise<ReservationFolioResponse> {
+  return apiFetch<ReservationFolioResponse>(
+    `/api/properties/${propertyId}/pms/reservations/${reservationId}/folio`,
+  );
+}
+
+export function postFolioTransaction(
+  propertyId: string,
+  reservationId: string,
+  payload: FolioTransactionCreateRequest,
+): Promise<FolioTransactionResponse> {
+  return apiFetch<FolioTransactionResponse>(
+    `/api/properties/${propertyId}/pms/reservations/${reservationId}/folio`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function getRevenueSummary(
+  propertyId: string,
+  days = 30,
+): Promise<RevenueSummaryResponse> {
+  return apiFetch<RevenueSummaryResponse>(
+    `/api/properties/${propertyId}/pms/revenue/summary?days=${days}`,
   );
 }
