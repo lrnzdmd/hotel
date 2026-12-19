@@ -27,6 +27,7 @@ from app.models.enums import (
     TicketPriority,
     TicketStatus,
 )
+from app.services.city_tax import CityTaxPolicy
 from app.services.pms import FolioTransactionDTO, PMSAdapter
 
 
@@ -297,7 +298,10 @@ async def _update_reservation(
         )
         posted.append(str(room_amount))
         adults = int(p.get("adults") or res.adults)
-        tax = res.city_tax_per_night * adults * extra_nights
+        policy = CityTaxPolicy.of(ctx.hotel_property, rate=res.city_tax_per_night)
+        tax = policy.amount(adults, res.children, res.nights) - policy.amount(
+            adults, res.children, res.nights - extra_nights
+        )
         if tax > 0:
             await pms.post_folio_transaction(
                 pid,
@@ -316,12 +320,20 @@ async def _update_reservation(
     if removed_nights > 0:
         reason = f"Soggiorno accorciato di {removed_nights} notti"
         folio = await pms.get_reservation_folio(pid, res_id)
-        for category, per_night in (
-            (ChargeCategory.ROOM, Decimal(str(p.get("removed_nightly_rate") or "0"))),
-            (ChargeCategory.CITY_TAX, Decimal(str(p.get("removed_city_tax") or "0"))),
+        room_total = Decimal(str(p.get("removed_nightly_rate") or "0")) * removed_nights
+        # Proposals carry the exact tax to give back (max-nights cap, exempt children); older
+        # ones only the per-night amount.
+        tax_total = (
+            Decimal(str(p["removed_city_tax_total"]))
+            if p.get("removed_city_tax_total") is not None
+            else Decimal(str(p.get("removed_city_tax") or "0")) * removed_nights
+        )
+        for category, total in (
+            (ChargeCategory.ROOM, room_total),
+            (ChargeCategory.CITY_TAX, tax_total),
         ):
             net = _net_in_category(folio.entries, category)
-            amount = min(per_night * removed_nights, net)
+            amount = min(total, net)
             if amount <= 0:
                 continue
             await pms.post_folio_adjustment(

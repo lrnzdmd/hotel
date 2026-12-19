@@ -303,3 +303,26 @@ async def test_purge_and_night_audit_warning(db_session: AsyncSession) -> None:
         .all()
     )
     assert sum(e.event_metadata["count"] for e in purged) == 2
+
+
+async def test_available_rooms_for_a_manual_room_change(
+    make_client: Callable[[], AsyncClient], db_session: AsyncSession
+) -> None:
+    hotel, pms = await _seed(db_session)
+    verdi = (await pms.list_reservations(hotel.id, room_number="102"))[0]
+    url = f"/api/properties/{hotel.id}/pms/rooms/available"
+    params = {
+        "check_in": str(verdi.check_in),
+        "check_out": str(verdi.check_out),
+        "exclude_reservation_id": str(verdi.id),
+    }
+    async with make_client() as desk:
+        await login_client(desk, email="desk@test.it")
+        free = await desk.get(url, params=params)
+        assert free.status_code == 200
+        # 101 is taken by Rossi (in house) for those nights; 102 is Verdi's own room.
+        assert [r["number"] for r in free.json()] == ["102", "103", "201", "301"]
+        now = await desk.get(url, params={**params, "only_clean": "true"})
+        assert [r["number"] for r in now.json()] == ["102", "103", "301"]  # 201 is dirty
+        bad = await desk.get(url, params={**params, "check_out": str(verdi.check_in)})
+        assert bad.status_code == 409

@@ -12,6 +12,7 @@ from app.schemas.pms import (
     CardBrandBreakdownResponse,
     ChannelRevenueResponse,
     CheckInRequest,
+    CityTaxSuggestionResponse,
     DailyOccupancyResponse,
     FolioAdjustmentRequest,
     FolioTransactionCreateRequest,
@@ -194,6 +195,33 @@ async def list_pms_rooms(
 ) -> list[RoomResponse]:
     """List rooms with live occupancy, active guest reservation, and open ticket counts."""
     rooms = await pms.list_rooms(ctx.property_id)
+    return [_map_room(r) for r in rooms]
+
+
+@router.get(
+    "/rooms/available", response_model=list[RoomResponse], operation_id="listAvailableRooms"
+)
+async def list_available_rooms(
+    ctx: Annotated[PropertyContext, Depends(get_property_context)],
+    pms: Annotated[PMSAdapter, Depends(get_pms_adapter)],
+    check_in: Annotated[date, Query()],
+    check_out: Annotated[date, Query()],
+    exclude_reservation_id: Annotated[UUID | None, Query()] = None,
+    only_clean: Annotated[bool, Query()] = False,
+) -> list[RoomResponse]:
+    """Rooms free for the whole stay (out-of-order excluded). `exclude_reservation_id` ignores
+    the booking being edited; `only_clean` keeps only rooms usable right now (clean, nobody
+    still in house)."""
+    try:
+        rooms = await pms.find_available_rooms(
+            ctx.property_id,
+            check_in=check_in,
+            check_out=check_out,
+            only_clean=only_clean,
+            exclude_reservation_id=exclude_reservation_id,
+        )
+    except PMSConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     return [_map_room(r) for r in rooms]
 
 
@@ -457,6 +485,33 @@ async def get_reservation_folio(
     return ReservationFolioResponse(
         reservation=_map_reservation(folio.reservation),
         entries=[_map_folio_entry(e) for e in folio.entries],
+    )
+
+
+@router.get(
+    "/reservations/{reservation_id}/city-tax",
+    response_model=CityTaxSuggestionResponse,
+    operation_id="suggestCityTax",
+)
+async def suggest_city_tax(
+    reservation_id: UUID,
+    ctx: Annotated[PropertyContext, Depends(get_property_context)],
+    pms: Annotated[PMSAdapter, Depends(get_pms_adapter)],
+) -> CityTaxSuggestionResponse:
+    """Tassa di soggiorno still to charge on this stay, by the hotel's Comune rules."""
+    try:
+        s = await pms.suggest_city_tax(ctx.property_id, reservation_id)
+    except PMSNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    return CityTaxSuggestionResponse(
+        city=s.city,
+        rate=s.rate,
+        taxable_guests=s.taxable_guests,
+        taxable_nights=s.taxable_nights,
+        expected_total=s.expected_total,
+        already_charged=s.already_charged,
+        amount=s.amount,
+        description=s.description,
     )
 
 

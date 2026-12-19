@@ -161,7 +161,10 @@ async def _get_or_create_property(
     ).scalar_one_or_none()
     if existing is not None:
         return existing
-    prop = Property(name=name, code=code, star_rating=star_rating)
+    # Demo rate: each real hotel sets its own Comune's rate in the settings.
+    prop = Property(
+        name=name, code=code, star_rating=star_rating, city_tax_per_night=Decimal("7.00")
+    )
     db.add(prop)
     await db.flush()
     return prop

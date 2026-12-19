@@ -35,7 +35,9 @@ TODAY = date.today()
 
 
 async def _seed(db: AsyncSession) -> tuple[Property, MiniPMSAdapter]:
-    hotel = Property(name="Hotel Test", code="TEST", star_rating=4)
+    hotel = Property(
+        name="Hotel Test", code="TEST", star_rating=4, city_tax_per_night=Decimal("7.00")
+    )
     db.add(hotel)
     await db.flush()
     for number, floor, cat, hk, rate in [

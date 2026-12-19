@@ -193,6 +193,31 @@ export interface paths {
         patch: operations["updatePropertyMember"];
         trace?: never;
     };
+    "/api/properties/{property_id}/settings/city-tax": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get City Tax Settings
+         * @description The hotel's tassa di soggiorno rules (readable by all staff).
+         */
+        get: operations["getCityTaxSettings"];
+        /**
+         * Update City Tax Settings
+         * @description Set the Comune's rate, cap and exemptions. Applies to new bookings; existing ones keep
+         *     the rate they were booked with.
+         */
+        put: operations["updateCityTaxSettings"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/properties/{property_id}/documents/": {
         parameters: {
             query?: never;
@@ -297,6 +322,28 @@ export interface paths {
          * @description List rooms with live occupancy, active guest reservation, and open ticket counts.
          */
         get: operations["listPmsRooms"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/properties/{property_id}/pms/rooms/available": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Available Rooms
+         * @description Rooms free for the whole stay (out-of-order excluded). `exclude_reservation_id` ignores
+         *     the booking being edited; `only_clean` keeps only rooms usable right now (clean, nobody
+         *     still in house).
+         */
+        get: operations["listAvailableRooms"];
         put?: never;
         post?: never;
         delete?: never;
@@ -487,6 +534,26 @@ export interface paths {
          * @description Post a charge (minibar, F&B, etc.) or payment (cash, Visa/MC/Amex/PagoBANCOMAT, etc.).
          */
         post: operations["postFolioTransaction"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/properties/{property_id}/pms/reservations/{reservation_id}/city-tax": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Suggest City Tax
+         * @description Tassa di soggiorno still to charge on this stay, by the hotel's Comune rules.
+         */
+        get: operations["suggestCityTax"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1154,6 +1221,59 @@ export interface components {
             is_expired: boolean;
             /** Score */
             score: number;
+        };
+        /**
+         * CityTaxSettings
+         * @description Tassa di soggiorno rules of the hotel's Comune (set by the Manager).
+         */
+        "CityTaxSettings-Input": {
+            /** City */
+            city?: string | null;
+            /** City Tax Per Night */
+            city_tax_per_night: number | string;
+            /** City Tax Max Nights */
+            city_tax_max_nights?: number | null;
+            /**
+             * City Tax Children Exempt
+             * @default true
+             */
+            city_tax_children_exempt: boolean;
+        };
+        /**
+         * CityTaxSettings
+         * @description Tassa di soggiorno rules of the hotel's Comune (set by the Manager).
+         */
+        "CityTaxSettings-Output": {
+            /** City */
+            city?: string | null;
+            /** City Tax Per Night */
+            city_tax_per_night: string;
+            /** City Tax Max Nights */
+            city_tax_max_nights?: number | null;
+            /**
+             * City Tax Children Exempt
+             * @default true
+             */
+            city_tax_children_exempt: boolean;
+        };
+        /** CityTaxSuggestionResponse */
+        CityTaxSuggestionResponse: {
+            /** City */
+            city: string | null;
+            /** Rate */
+            rate: string;
+            /** Taxable Guests */
+            taxable_guests: number;
+            /** Taxable Nights */
+            taxable_nights: number;
+            /** Expected Total */
+            expected_total: string;
+            /** Already Charged */
+            already_charged: string;
+            /** Amount */
+            amount: string;
+            /** Description */
+            description: string;
         };
         /** ContractAlertItem */
         ContractAlertItem: {
@@ -1846,11 +1966,8 @@ export interface components {
             rate_plan: string;
             /** Nightly Rate */
             nightly_rate?: number | string | null;
-            /**
-             * City Tax Per Night
-             * @default 7.00
-             */
-            city_tax_per_night: number | string;
+            /** City Tax Per Night */
+            city_tax_per_night?: number | string | null;
             /** Notes */
             notes?: string | null;
         };
@@ -2561,6 +2678,72 @@ export interface operations {
             };
         };
     };
+    getCityTaxSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CityTaxSettings-Output"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateCityTaxSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CityTaxSettings-Input"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CityTaxSettings-Output"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     listDocuments: {
         parameters: {
             query?: {
@@ -2801,6 +2984,42 @@ export interface operations {
     listPmsRooms: {
         parameters: {
             query?: never;
+            header?: never;
+            path: {
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoomResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listAvailableRooms: {
+        parameters: {
+            query: {
+                check_in: string;
+                check_out: string;
+                exclude_reservation_id?: string | null;
+                only_clean?: boolean;
+            };
             header?: never;
             path: {
                 property_id: string;
@@ -3192,6 +3411,38 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FolioTransactionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suggestCityTax: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reservation_id: string;
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CityTaxSuggestionResponse"];
                 };
             };
             /** @description Validation Error */

@@ -26,11 +26,14 @@ from app.models.enums import (
     is_room_upgrade,
 )
 from app.models.pms import FolioTransaction, NightAudit, Reservation, Room, ServiceTicket
+from app.models.property import Property
+from app.services.city_tax import CityTaxPolicy
 from app.services.pms.base import (
     AmountByCategoryDTO,
     AuditFolioLineDTO,
     CardBrandBreakdownDTO,
     ChannelRevenueDTO,
+    CityTaxSuggestionDTO,
     DailyOccupancyDTO,
     FolioTransactionDTO,
     FrontDeskTodayDTO,
@@ -709,13 +712,17 @@ class MiniPMSAdapter(GuestRegistryMixin):
         partner_name: str | None = None,
         rate_plan: str = "BAR",
         nightly_rate: Decimal | None = None,
-        city_tax_per_night: Decimal = Decimal("7.00"),
+        city_tax_per_night: Decimal | None = None,
         notes: str | None = None,
         actor_user_id: UUID | None = None,
         auto_commit: bool = True,
     ) -> ReservationDTO:
         if check_out <= check_in:
             raise PMSConflictError("check_out must be after check_in")
+        # The hotel's Comune rules; an explicit rate (e.g. an exempt guest) overrides it.
+        tax_policy = CityTaxPolicy.of(
+            await self._db.get(Property, property_id), rate=city_tax_per_night
+        )
 
         room: Room | None = None
         if room_id is not None:
@@ -754,7 +761,7 @@ class MiniPMSAdapter(GuestRegistryMixin):
             if nightly_rate is not None
             else (room.base_rate if room is not None else Decimal("180.00"))
         )
-        effective_tax = _q2(city_tax_per_night)
+        effective_tax = tax_policy.rate
 
         res = Reservation(
             property_id=property_id,
@@ -798,7 +805,7 @@ class MiniPMSAdapter(GuestRegistryMixin):
             )
             total_charges += room_total
 
-        city_tax_total = _q2(effective_tax * nights * adults)
+        city_tax_total = tax_policy.amount(adults, children, nights)
         if city_tax_total > 0:
             self._db.add(
                 FolioTransaction(
@@ -806,7 +813,7 @@ class MiniPMSAdapter(GuestRegistryMixin):
                     reservation_id=res.id,
                     entry_type=FolioEntryType.CHARGE.value,
                     charge_category=ChargeCategory.CITY_TAX.value,
-                    description=(f"Tassa di soggiorno ({adults} adulti × {nights} notti)"),
+                    description=tax_policy.describe(adults, children, nights),
                     amount=city_tax_total,
                     posted_by=actor_user_id,
                 )
@@ -1107,6 +1114,51 @@ class MiniPMSAdapter(GuestRegistryMixin):
         await self._db.refresh(res)
         totals = await self._folio_totals_by_reservation(property_id, [res.id])
         return _to_reservation_dto(res, room.number if room else None, totals.get(res.id))
+
+    async def suggest_city_tax(
+        self, property_id: UUID, reservation_id: UUID
+    ) -> CityTaxSuggestionDTO:
+        res = (
+            await self._db.execute(
+                select(Reservation).where(
+                    Reservation.id == reservation_id, Reservation.property_id == property_id
+                )
+            )
+        ).scalar_one_or_none()
+        if res is None:
+            raise PMSNotFoundError("Reservation not found")
+        prop = await self._db.get(Property, property_id)
+        policy = CityTaxPolicy.of(prop, rate=res.city_tax_per_night)
+        nights = (res.check_out - res.check_in).days
+        expected = policy.amount(res.adults, res.children, nights)
+
+        net = case(
+            (FolioTransaction.entry_type == FolioEntryType.CHARGE.value, FolioTransaction.amount),
+            (
+                FolioTransaction.entry_type == FolioEntryType.ADJUSTMENT.value,
+                -FolioTransaction.amount,
+            ),
+            else_=0,
+        )
+        charged = (
+            await self._db.execute(
+                select(func.coalesce(func.sum(net), 0)).where(
+                    FolioTransaction.reservation_id == res.id,
+                    FolioTransaction.charge_category == ChargeCategory.CITY_TAX.value,
+                )
+            )
+        ).scalar_one()
+        already = _q2(Decimal(str(charged)))
+        return CityTaxSuggestionDTO(
+            city=prop.city if prop else None,
+            rate=policy.rate,
+            taxable_guests=policy.taxable_guests(res.adults, res.children),
+            taxable_nights=policy.taxable_nights(nights),
+            expected_total=expected,
+            already_charged=already,
+            amount=max(Decimal("0.00"), _q2(expected - already)),
+            description=policy.describe(res.adults, res.children, nights),
+        )
 
     async def get_reservation_folio(
         self,

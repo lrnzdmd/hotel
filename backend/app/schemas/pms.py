@@ -59,7 +59,8 @@ class ReservationCreateRequest(BaseModel):
     partner_name: str | None = Field(default=None, max_length=200)
     rate_plan: str = Field(default="BAR", min_length=1, max_length=120)
     nightly_rate: Decimal | None = Field(default=None, ge=0)
-    city_tax_per_night: Decimal = Field(default=Decimal("7.00"), ge=0)
+    # Empty: the rate set in the hotel's settings for its Comune.
+    city_tax_per_night: Decimal | None = Field(default=None, ge=0)
     notes: str | None = Field(default=None, max_length=1000)
 
 
@@ -300,3 +301,14 @@ class NightAuditCloseRequest(BaseModel):
 class NightAuditCloseResponse(BaseModel):
     audit: NightAuditResponse
     marked_no_show: list[ReservationResponse]
+
+
+class CityTaxSuggestionResponse(BaseModel):
+    city: str | None
+    rate: Decimal
+    taxable_guests: int
+    taxable_nights: int
+    expected_total: Decimal
+    already_charged: Decimal
+    amount: Decimal
+    description: str

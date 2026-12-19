@@ -7,6 +7,7 @@ import {
   FolderOpen,
   MoonStar,
   Search,
+  Settings,
   ShieldCheck,
   Sparkles,
   Star,
@@ -25,6 +26,7 @@ import { ManagementInsightsView } from "@/components/ManagementInsightsView";
 import { NightAuditView } from "@/components/NightAuditView";
 import { OccupancyCalendarView } from "@/components/OccupancyCalendarView";
 import { formatRoleLabel, PropertyHeader } from "@/components/PropertySelector";
+import { PropertySettingsView } from "@/components/PropertySettingsView";
 import { ReservationFolioModal } from "@/components/ReservationFolioModal";
 import { RevenueDashboardView } from "@/components/RevenueDashboardView";
 import { RoomBoardView } from "@/components/RoomBoardView";
@@ -45,7 +47,8 @@ type WorkspaceTab =
   | "copilot"
   | "search"
   | "documents"
-  | "management";
+  | "management"
+  | "settings";
 
 type NavGroup = "front_office" | "cashier_mgmt" | "copilot_sop";
 
@@ -68,6 +71,13 @@ const NAV_ITEMS: NavItem[] = [
     label: "Management Insights",
     group: "cashier_mgmt",
     icon: BarChart3,
+    managerOnly: true,
+  },
+  {
+    id: "settings",
+    label: "Impostazioni Struttura",
+    group: "cashier_mgmt",
+    icon: Settings,
     managerOnly: true,
   },
   { id: "copilot", label: "Desk Copilot", group: "copilot_sop", icon: Sparkles },
@@ -246,13 +256,18 @@ export function App() {
 
   const isManager = activeMembership?.role === "manager";
   const effectiveTab: WorkspaceTab =
-    activeTab === "management" && !isManager ? "front_desk" : activeTab;
+    (activeTab === "management" || activeTab === "settings") && !isManager
+      ? "front_desk"
+      : activeTab;
 
   function handleSelectProperty(nextPropertyId: string) {
     setSelectedPropertyId(nextPropertyId);
     setOmniboxReservationId(null);
     const nextMembership = auth?.memberships.find((m) => m.property.id === nextPropertyId);
-    if (activeTab === "management" && nextMembership?.role !== "manager") {
+    if (
+      (activeTab === "management" || activeTab === "settings") &&
+      nextMembership?.role !== "manager"
+    ) {
       setActiveTab("front_desk");
     }
   }
@@ -323,7 +338,9 @@ export function App() {
                             }
                           >
                             <Icon
-                              className={active ? "h-4 w-4 text-amber-400" : "h-4 w-4 text-stone-500"}
+                              className={
+                                active ? "h-4 w-4 text-amber-400" : "h-4 w-4 text-stone-500"
+                              }
                               aria-hidden="true"
                             />
                             {item.label}
@@ -345,7 +362,9 @@ export function App() {
             {effectiveTab === "calendar" && (
               <OccupancyCalendarView propertyId={activeMembership.property.id} />
             )}
-            {effectiveTab === "rooms" && <RoomBoardView propertyId={activeMembership.property.id} />}
+            {effectiveTab === "rooms" && (
+              <RoomBoardView propertyId={activeMembership.property.id} />
+            )}
             {effectiveTab === "night_audit" && (
               <NightAuditView
                 propertyId={activeMembership.property.id}
@@ -372,6 +391,9 @@ export function App() {
                 propertyId={activeMembership.property.id}
                 role={activeMembership.role}
               />
+            )}
+            {effectiveTab === "settings" && isManager && (
+              <PropertySettingsView propertyId={activeMembership.property.id} />
             )}
             {effectiveTab === "management" && isManager && (
               <ManagementInsightsView

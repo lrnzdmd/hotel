@@ -31,11 +31,13 @@ import {
   formatEuro,
   getReservationFolio,
   type HousekeepingStatus,
+  listAvailableRooms,
   listGuests,
   listPmsRooms,
   type PaymentMethod,
   postFolioAdjustment,
   postFolioTransaction,
+  suggestCityTax,
   type ReservationSource,
   type ReservationStatus,
   type RoomResponse,
@@ -54,6 +56,19 @@ const CHARGE_LABELS: Record<ChargeCategory, string> = {
   city_tax: "Tassa di soggiorno",
   late_checkout: "Late Check-out",
   other: "Altro extra",
+};
+
+// Pre-filled description for each extra; replaced when the category changes, unless the
+// operator has written their own.
+const CHARGE_DESCRIPTIONS: Record<ChargeCategory, string> = {
+  room: "Notte aggiuntiva",
+  breakfast: "Colazione",
+  fnb: "Ristorante / bar",
+  minibar: "Extra minibar / bar",
+  spa: "Spa & benessere",
+  city_tax: "Tassa di soggiorno",
+  late_checkout: "Late check-out",
+  other: "Extra",
 };
 
 const PAYMENT_LABELS: Record<PaymentMethod, string> = {
@@ -90,6 +105,11 @@ function getBillingWindow(tx: FolioTransactionResponse): "window1" | "window2" |
   if (tx.entry_type === "payment" || tx.entry_type === "refund") return "payments";
   if (tx.charge_category === "room" || tx.charge_category === "city_tax") return "window1";
   return "window2";
+}
+
+function localIsoDate(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
 function formatDateTimeShort(iso: string): string {
@@ -133,6 +153,9 @@ export function ReservationFolioModal({
     initialEntryType === "charge" ? "Extra minibar / bar" : "Saldo soggiorno POS",
   );
   const [amount, setAmount] = useState("");
+  // Description / amount still as the form filled them (not typed by the operator).
+  const [descriptionAuto, setDescriptionAuto] = useState(true);
+  const [amountAuto, setAmountAuto] = useState(true);
   const [assignRoom, setAssignRoom] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
   const [adjustMode, setAdjustMode] = useState<"storno" | "sconto" | null>(null);
@@ -164,6 +187,28 @@ export function ReservationFolioModal({
   const folio = folioQuery.data;
   const res = folio?.reservation;
 
+  const wantsCityTax = entryType === "charge" && chargeCategory === "city_tax";
+  const cityTaxQuery = useQuery({
+    queryKey: ["pms", "city-tax", propertyId, reservationId],
+    queryFn: () => suggestCityTax(propertyId, reservationId),
+    enabled: wantsCityTax,
+  });
+  const cityTax = wantsCityTax ? cityTaxQuery.data : undefined;
+  useEffect(() => {
+    if (!cityTax) return;
+    if (descriptionAuto) setDescription(cityTax.description);
+    if (amountAuto) setAmount(Number(cityTax.amount) > 0 ? String(cityTax.amount) : "");
+  }, [cityTax, descriptionAuto, amountAuto]);
+
+  function changeChargeCategory(next: ChargeCategory) {
+    setChargeCategory(next);
+    if (descriptionAuto || description.trim() === "") {
+      setDescription(CHARGE_DESCRIPTIONS[next]);
+      setDescriptionAuto(true);
+    }
+    if (amountAuto) setAmount("");
+  }
+
   useEffect(() => {
     if (!res) return;
     setEditEmail(res.guest_email ?? "");
@@ -174,6 +219,37 @@ export function ReservationFolioModal({
     setEditNightlyRate(String(res.nightly_rate));
     setEditNotes(res.notes ?? "");
   }, [res]);
+
+  // Rooms the guest can move to: free for the (remaining) stay. An in-house guest moves now,
+  // so only clean rooms nobody is staying in; a future booking only needs the dates free.
+  const today = localIsoDate(new Date());
+  const inHouse = res?.status === "checked_in";
+  const availFrom = res ? (inHouse && res.check_in < today ? today : res.check_in) : "";
+  const canMove =
+    !!res && (res.status === "confirmed" || inHouse) && availFrom < (res?.check_out ?? "");
+  const availableQuery = useQuery({
+    queryKey: ["pms", "rooms", propertyId, "available", reservationId, availFrom, res?.check_out],
+    queryFn: () =>
+      listAvailableRooms(propertyId, {
+        checkIn: availFrom,
+        checkOut: res?.check_out ?? "",
+        excludeReservationId: reservationId,
+        onlyClean: inHouse,
+      }),
+    enabled: canMove,
+  });
+  const roomChoices = useMemo(() => {
+    const free = availableQuery.data ?? [];
+    const current = (roomsQuery.data ?? []).find((r) => r.number === res?.room_number);
+    const list = current && !free.some((r) => r.id === current.id) ? [current, ...free] : free;
+    return [...list].sort((a, b) => a.number.localeCompare(b.number, "it", { numeric: true }));
+  }, [availableQuery.data, roomsQuery.data, res?.room_number]);
+  const checkInChoices = useMemo(() => {
+    const free = new Set((availableQuery.data ?? []).map((r) => r.id));
+    return (roomsQuery.data ?? []).filter(
+      (r) => free.has(r.id) && !r.is_occupied && r.housekeeping_status === "clean",
+    );
+  }, [availableQuery.data, roomsQuery.data]);
 
   const activeRoom = useMemo(() => {
     if (!res?.room_number) return null;
@@ -210,6 +286,7 @@ export function ReservationFolioModal({
     void queryClient.invalidateQueries({ queryKey: ["pms", "rooms", propertyId] });
     void queryClient.invalidateQueries({ queryKey: ["pms", "revenue", propertyId] });
     void queryClient.invalidateQueries({ queryKey: ["pms", "tickets", propertyId] });
+    void queryClient.invalidateQueries({ queryKey: ["pms", "city-tax", propertyId] });
   }
 
   const adjustMutation = useMutation({
@@ -278,6 +355,7 @@ export function ReservationFolioModal({
     onSuccess: () => {
       setActionError(null);
       setAmount("");
+      setAmountAuto(true);
       invalidateAllPms();
     },
     onError: (err) => {
@@ -474,13 +552,11 @@ export function ReservationFolioModal({
                         className="rounded-lg border border-slate-600 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
                       >
                         <option value="">Scegli camera...</option>
-                        {(roomsQuery.data ?? [])
-                          .filter((r) => !r.is_occupied && r.housekeeping_status === "clean")
-                          .map((r) => (
-                            <option key={r.id} value={r.number}>
-                              {r.number} ({r.category})
-                            </option>
-                          ))}
+                        {checkInChoices.map((r) => (
+                          <option key={r.id} value={r.number}>
+                            {r.number} ({r.category})
+                          </option>
+                        ))}
                       </select>
                     )}
                     <Button
@@ -615,7 +691,8 @@ export function ReservationFolioModal({
                       type="button"
                       onClick={() => {
                         setEntryType("charge");
-                        setDescription("Extra minibar / bar");
+                        setDescription(CHARGE_DESCRIPTIONS[chargeCategory]);
+                        setDescriptionAuto(true);
                       }}
                       className={
                         entryType === "charge"
@@ -673,7 +750,7 @@ export function ReservationFolioModal({
                       <select
                         aria-label="Categoria addebito"
                         value={chargeCategory}
-                        onChange={(e) => setChargeCategory(e.target.value as ChargeCategory)}
+                        onChange={(e) => changeChargeCategory(e.target.value as ChargeCategory)}
                         className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
                       >
                         {Object.entries(CHARGE_LABELS).map(([k, v]) => (
@@ -695,10 +772,39 @@ export function ReservationFolioModal({
                       type="text"
                       required
                       value={description}
-                      onChange={(e) => setDescription(e.target.value)}
+                      onChange={(e) => {
+                        setDescription(e.target.value);
+                        setDescriptionAuto(false);
+                      }}
                       className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
                     />
                   </div>
+
+                  {wantsCityTax && cityTax && (
+                    <p
+                      role="note"
+                      className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs text-sky-900 sm:col-span-2"
+                    >
+                      {Number(cityTax.amount) > 0 ? (
+                        <>
+                          Suggerito: <strong>{formatEuro(cityTax.amount)}</strong> ·{" "}
+                          {cityTax.taxable_guests} × {cityTax.taxable_nights}{" "}
+                          {cityTax.taxable_nights === 1 ? "notte" : "notti"} ×{" "}
+                          {formatEuro(cityTax.rate)}
+                          {cityTax.city ? ` (Comune di ${cityTax.city})` : ""}
+                          {Number(cityTax.already_charged) > 0
+                            ? ` · già addebitati ${formatEuro(cityTax.already_charged)}`
+                            : ""}
+                        </>
+                      ) : (
+                        <>
+                          Tassa di soggiorno già addebitata per intero (
+                          {formatEuro(cityTax.already_charged)}
+                          {cityTax.city ? `, Comune di ${cityTax.city}` : ""}).
+                        </>
+                      )}
+                    </p>
+                  )}
 
                   <div>
                     <div className="flex items-center justify-between gap-1">
@@ -727,7 +833,10 @@ export function ReservationFolioModal({
                         aria-label="Importo movimento"
                         placeholder={String(res.balance_due)}
                         value={amount}
-                        onChange={(e) => setAmount(e.target.value)}
+                        onChange={(e) => {
+                          setAmount(e.target.value);
+                          setAmountAuto(false);
+                        }}
                         className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs tabular-nums"
                       />
                       <Button type="submit" size="sm" disabled={postTxMutation.isPending}>
@@ -1069,9 +1178,10 @@ export function ReservationFolioModal({
                       className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs"
                     >
                       <option value="">Nessuna camera assegnata</option>
-                      {(roomsQuery.data ?? []).map((r) => (
+                      {roomChoices.map((r) => (
                         <option key={r.id} value={r.number}>
                           {r.number} · {r.category} ({HK_BADGE[r.housekeeping_status].label})
+                          {r.number === res.room_number ? " · attuale" : ""}
                         </option>
                       ))}
                     </select>

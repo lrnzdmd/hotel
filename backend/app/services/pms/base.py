@@ -279,6 +279,20 @@ class NightAuditCloseResult:
 
 
 @dataclass(frozen=True, slots=True)
+class CityTaxSuggestionDTO:
+    """What the stay owes in tassa di soggiorno and what is still to be charged."""
+
+    city: str | None
+    rate: Decimal
+    taxable_guests: int
+    taxable_nights: int
+    expected_total: Decimal
+    already_charged: Decimal
+    amount: Decimal
+    description: str
+
+
+@dataclass(frozen=True, slots=True)
 class GuestRegistrationData:
     """Identity fields of one guest, as confirmed by the operator."""
 
@@ -371,7 +385,7 @@ class PMSAdapter(Protocol):
         partner_name: str | None = None,
         rate_plan: str = "BAR",
         nightly_rate: Decimal | None = None,
-        city_tax_per_night: Decimal = Decimal("7.00"),
+        city_tax_per_night: Decimal | None = None,
         notes: str | None = None,
         actor_user_id: UUID | None = None,
         auto_commit: bool = True,
@@ -524,6 +538,10 @@ class PMSAdapter(Protocol):
         status: TicketStatus,
         auto_commit: bool = True,
     ) -> TicketDTO: ...
+
+    async def suggest_city_tax(
+        self, property_id: UUID, reservation_id: UUID
+    ) -> CityTaxSuggestionDTO: ...
 
     async def list_guest_registrations(
         self, property_id: UUID, reservation_id: UUID

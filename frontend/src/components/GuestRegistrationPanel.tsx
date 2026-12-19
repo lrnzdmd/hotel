@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   BadgeCheck,
   Camera,
+  ImagePlus,
   Loader2,
   Pencil,
   ShieldCheck,
@@ -130,6 +131,38 @@ async function shrinkImage(file: File, maxSide = 1600): Promise<Blob> {
   } catch {
     return file;
   }
+}
+
+// Only formats the server reads: on iPhone/iPad Safari then converts HEIC photos to JPEG.
+const PHOTO_TYPES = "image/jpeg,image/png,image/webp";
+
+function PhotoPicker({
+  label,
+  ariaLabel,
+  file,
+  onChange,
+}: {
+  label: string;
+  ariaLabel: string;
+  file: File | null;
+  onChange: (file: File | null) => void;
+}) {
+  return (
+    <div className="text-xs font-medium text-stone-700">
+      <span>{label}</span>
+      <label className="mt-1 flex cursor-pointer items-center gap-2 rounded-lg border-2 border-dashed border-stone-300 bg-white px-3 py-3 text-stone-700 hover:border-slate-500 hover:bg-stone-50">
+        <ImagePlus className="h-5 w-5 shrink-0 text-slate-600" aria-hidden="true" />
+        <span className="truncate">{file ? file.name : "Scegli foto o scatta"}</span>
+        <input
+          type="file"
+          accept={PHOTO_TYPES}
+          aria-label={ariaLabel}
+          onChange={(e) => onChange(e.target.files?.[0] ?? null)}
+          className="sr-only"
+        />
+      </label>
+    </div>
+  );
 }
 
 interface Props {
@@ -341,28 +374,18 @@ export function GuestRegistrationPanel({ propertyId, reservation }: Props) {
             le righe &lt;&lt;&lt; i dati vengono verificati in automatico.
           </p>
           <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block text-xs font-medium text-stone-700">
-              Fronte (o pagina con la foto)
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                aria-label="Foto fronte documento"
-                onChange={(e) => setFront(e.target.files?.[0] ?? null)}
-                className="mt-1 block w-full text-xs"
-              />
-            </label>
-            <label className="block text-xs font-medium text-stone-700">
-              Retro (facoltativo)
-              <input
-                type="file"
-                accept="image/*"
-                capture="environment"
-                aria-label="Foto retro documento"
-                onChange={(e) => setBack(e.target.files?.[0] ?? null)}
-                className="mt-1 block w-full text-xs"
-              />
-            </label>
+            <PhotoPicker
+              label="Fronte (o pagina con la foto)"
+              ariaLabel="Foto fronte documento"
+              file={front}
+              onChange={setFront}
+            />
+            <PhotoPicker
+              label="Retro (facoltativo)"
+              ariaLabel="Foto retro documento"
+              file={back}
+              onChange={setBack}
+            />
           </div>
           {error && (
             <p role="alert" className="text-xs text-red-700">

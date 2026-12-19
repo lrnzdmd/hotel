@@ -53,6 +53,9 @@ export type GuestDocumentType = components["schemas"]["GuestDocumentType"];
 export type GuestRegistrationFields = components["schemas"]["GuestRegistrationFields"];
 export type GuestRegistrationRequest = components["schemas"]["GuestRegistrationRequest"];
 export type GuestRegistrationResponse = components["schemas"]["GuestRegistrationResponse"];
+export type CityTaxSuggestionResponse = components["schemas"]["CityTaxSuggestionResponse"];
+export type CityTaxSettings = components["schemas"]["CityTaxSettings-Output"];
+export type CityTaxSettingsInput = components["schemas"]["CityTaxSettings-Input"];
 export type DocumentScanRequest = components["schemas"]["DocumentScanRequest"];
 export type DocumentScanResponse = components["schemas"]["DocumentScanResponse"];
 
@@ -273,6 +276,22 @@ export function documentFileUrl(
 
 export function listPmsRooms(propertyId: string): Promise<RoomResponse[]> {
   return apiFetch<RoomResponse[]>(`/api/properties/${propertyId}/pms/rooms/`);
+}
+
+/** Rooms free for a whole stay (out-of-order excluded). */
+export function listAvailableRooms(
+  propertyId: string,
+  params: {
+    checkIn: string;
+    checkOut: string;
+    excludeReservationId?: string;
+    onlyClean?: boolean;
+  },
+): Promise<RoomResponse[]> {
+  const qs = new URLSearchParams({ check_in: params.checkIn, check_out: params.checkOut });
+  if (params.excludeReservationId) qs.set("exclude_reservation_id", params.excludeReservationId);
+  if (params.onlyClean) qs.set("only_clean", "true");
+  return apiFetch<RoomResponse[]>(`/api/properties/${propertyId}/pms/rooms/available?${qs}`);
 }
 
 export function updateRoomHousekeeping(
@@ -627,6 +646,30 @@ export async function scanGuestDocument(
   };
   return apiFetch<DocumentScanResponse>(`${guestsUrl(propertyId, reservationId)}/scan`, {
     method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+/** Tassa di soggiorno still to charge on a stay, by the hotel's Comune rules. */
+export function suggestCityTax(
+  propertyId: string,
+  reservationId: string,
+): Promise<CityTaxSuggestionResponse> {
+  return apiFetch<CityTaxSuggestionResponse>(
+    `/api/properties/${propertyId}/pms/reservations/${reservationId}/city-tax`,
+  );
+}
+
+export function getCityTaxSettings(propertyId: string): Promise<CityTaxSettings> {
+  return apiFetch<CityTaxSettings>(`/api/properties/${propertyId}/settings/city-tax`);
+}
+
+export function updateCityTaxSettings(
+  propertyId: string,
+  payload: CityTaxSettingsInput,
+): Promise<CityTaxSettings> {
+  return apiFetch<CityTaxSettings>(`/api/properties/${propertyId}/settings/city-tax`, {
+    method: "PUT",
     body: JSON.stringify(payload),
   });
 }

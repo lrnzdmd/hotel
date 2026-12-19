@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import date, timedelta
-from decimal import Decimal
 from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
@@ -49,10 +48,10 @@ from app.services.agent_tools.common import (
     room_brief,
 )
 from app.services.analytics import get_property_analytics_overview
+from app.services.city_tax import CityTaxPolicy
 from app.services.pms import ReservationDTO
 from app.services.search import hybrid_search_documents
 
-CITY_TAX_PER_ADULT_NIGHT = Decimal("7.00")
 WEEKDAYS_IT = ["lunedì", "martedì", "mercoledì", "giovedì", "venerdì", "sabato", "domenica"]
 
 
@@ -156,7 +155,8 @@ async def find_available_rooms(args: FindAvailableRoomsArgs, tc: ToolContext) ->
         only_clean=args.only_clean,
     )
     nights = (check_out - args.check_in).days
-    city_tax = CITY_TAX_PER_ADULT_NIGHT * args.adults * nights
+    tax_policy = CityTaxPolicy.of(tc.ctx.hotel_property)
+    city_tax = tax_policy.amount(args.adults, 0, nights)
     by_category = Counter(CATEGORY_IT[r.category] for r in rooms)
     return ok(
         {
@@ -175,7 +175,8 @@ async def find_available_rooms(args: FindAvailableRoomsArgs, tc: ToolContext) ->
             ],
             "price_note": (
                 f"Totale indicativo = tariffa base × {nights} notti + tassa di soggiorno "
-                f"{money(CITY_TAX_PER_ADULT_NIGHT)} a adulto a notte."
+                f"{money(tax_policy.rate)} a persona a notte"
+                + (f" (massimo {tax_policy.max_nights} notti)." if tax_policy.max_nights else ".")
             ),
         }
     )

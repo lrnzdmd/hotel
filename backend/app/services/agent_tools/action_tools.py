@@ -63,8 +63,9 @@ from app.services.agent_tools.common import (
     parse_payment_method,
     resolve_reservation,
 )
-from app.services.agent_tools.read_tools import CITY_TAX_PER_ADULT_NIGHT, ticket_ref
-from app.services.pms import PMSNotFoundError, RoomDTO
+from app.services.agent_tools.read_tools import ticket_ref
+from app.services.city_tax import CityTaxPolicy
+from app.services.pms import PMSNotFoundError, ReservationDTO, RoomDTO
 
 NOT_CANCELLED = (
     ReservationStatus.CONFIRMED,
@@ -80,8 +81,9 @@ def _free_rooms_hint(rooms: list[RoomDTO], *, limit: int = 10) -> str:
     return f"Camere disponibili: {listed}."
 
 
-def _city_tax(adults: int, nights: int) -> Decimal:
-    return CITY_TAX_PER_ADULT_NIGHT * adults * nights
+def _stay_tax(tc: ToolContext, res: ReservationDTO | None) -> CityTaxPolicy:
+    """The hotel's Comune rules; an existing booking keeps the rate it was booked with."""
+    return CityTaxPolicy.of(tc.ctx.hotel_property, rate=res.city_tax_per_night if res else None)
 
 
 # --------------------------------------------------------------------------- room move
@@ -391,7 +393,7 @@ async def propose_new_reservation(args: ProposeNewReservationArgs, tc: ToolConte
 
     rate = args.nightly_rate or room.base_rate
     discounted = args.nightly_rate is not None and args.nightly_rate < room.base_rate
-    total = rate * nights + _city_tax(args.adults, nights)
+    total = rate * nights + _stay_tax(tc, None).amount(args.adults, args.children, nights)
     guests = f"{args.adults} adulti" + (f" + {args.children} bambini" if args.children else "")
     summary = (
         f"Nuova prenotazione: {args.guest_name.strip()} · camera {room.number} "
@@ -458,6 +460,7 @@ async def propose_reservation_change(
     if new_out <= new_in:
         return fail("La data di partenza deve essere successiva a quella di arrivo.")
     extra_nights = 0
+    removed_city_tax = Decimal("0.00")
     if (new_in, new_out) != (res.check_in, res.check_out):
         if res.room_number:
             free = await tc.pms.find_available_rooms(
@@ -483,10 +486,18 @@ async def propose_reservation_change(
         if extra_nights > 0:
             rate = args.nightly_rate or res.nightly_rate
             adults = args.adults or res.adults
-            extra = (rate + res.city_tax_per_night * adults) * extra_nights
+            tax = _stay_tax(tc, res)
+            extra = rate * extra_nights + (
+                tax.amount(adults, res.children, new_nights)
+                - tax.amount(adults, res.children, res.nights)
+            )
             parts.append(f"+{extra_nights} notti, addebito aggiuntivo {money(extra)}")
         elif extra_nights < 0:
-            refund = (res.nightly_rate + res.city_tax_per_night * res.adults) * -extra_nights
+            tax = _stay_tax(tc, res)
+            removed_city_tax = tax.amount(res.adults, res.children, res.nights) - tax.amount(
+                res.adults, res.children, new_nights
+            )
+            refund = res.nightly_rate * -extra_nights + removed_city_tax
             parts.append(f"{extra_nights} notti, storno automatico sul conto {money(refund)}")
 
     if args.adults is not None and args.adults != res.adults:
@@ -530,6 +541,7 @@ async def propose_reservation_change(
             "removed_nights": max(-extra_nights, 0),
             "removed_nightly_rate": str(res.nightly_rate),
             "removed_city_tax": str(res.city_tax_per_night * res.adults),
+            "removed_city_tax_total": str(removed_city_tax),
         },
         summary=f"Modifica prenotazione {res.guest_name} (camera {res.room_number or '-'}): "
         + "; ".join(parts),

@@ -15,6 +15,7 @@ from app.api.deps import (
 )
 from app.core.database import get_db
 from app.core.security import hash_password
+from app.models.copilot import AuditEvent
 from app.models.enums import Role
 from app.models.property import Membership, Property
 from app.models.user import User
@@ -25,6 +26,7 @@ from app.schemas.auth import (
     PropertyMemberUpdateRequest,
     PropertyWithRoleResponse,
 )
+from app.schemas.property_settings import CityTaxSettings
 
 router = APIRouter(prefix="/properties", tags=["properties"])
 
@@ -313,3 +315,58 @@ async def remove_property_member(
 
     await db.delete(membership)
     await db.commit()
+
+
+def _city_tax_settings(prop: Property) -> CityTaxSettings:
+    return CityTaxSettings(
+        city=prop.city,
+        city_tax_per_night=prop.city_tax_per_night,
+        city_tax_max_nights=prop.city_tax_max_nights,
+        city_tax_children_exempt=prop.city_tax_children_exempt,
+    )
+
+
+@router.get(
+    "/{property_id}/settings/city-tax",
+    response_model=CityTaxSettings,
+    operation_id="getCityTaxSettings",
+)
+async def get_city_tax_settings(
+    ctx: Annotated[PropertyContext, Depends(get_property_context)],
+) -> CityTaxSettings:
+    """The hotel's tassa di soggiorno rules (readable by all staff)."""
+    return _city_tax_settings(ctx.hotel_property)
+
+
+@router.put(
+    "/{property_id}/settings/city-tax",
+    response_model=CityTaxSettings,
+    operation_id="updateCityTaxSettings",
+)
+async def update_city_tax_settings(
+    body: CityTaxSettings,
+    ctx: Annotated[PropertyContext, Depends(require_property_role(Role.MANAGER))],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> CityTaxSettings:
+    """Set the Comune's rate, cap and exemptions. Applies to new bookings; existing ones keep
+    the rate they were booked with."""
+    prop = await db.get(Property, ctx.property_id)
+    if prop is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Property not found")
+    prop.city = body.city.strip() if body.city and body.city.strip() else None
+    prop.city_tax_per_night = body.city_tax_per_night
+    prop.city_tax_max_nights = body.city_tax_max_nights
+    prop.city_tax_children_exempt = body.city_tax_children_exempt
+    db.add(
+        AuditEvent(
+            property_id=prop.id,
+            actor_id=ctx.user.id,
+            event_type="property.city_tax.updated",
+            target_type="property",
+            target_id=str(prop.id),
+            event_metadata=body.model_dump(mode="json"),
+        )
+    )
+    await db.commit()
+    await db.refresh(prop)
+    return _city_tax_settings(prop)
