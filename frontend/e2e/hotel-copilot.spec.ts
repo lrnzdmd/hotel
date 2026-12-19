@@ -30,7 +30,8 @@ test.describe("Hotel Copilot End-to-End Flow", () => {
     await expect(
       page.getByRole("button", { name: /\[SOP_FrontDesk_Aurora\.pdf · p\. \d+\]/ }).first(),
     ).toBeVisible();
-    await expect(page.getByText(/Sposta Mario Rossi da 203 → 305/)).toBeVisible();
+    // The card summary is also echoed in the reply text: target the card's own paragraph.
+    await expect(page.getByText(/^Sposta Mario Rossi da 203 → 305/)).toBeVisible();
 
     // Verify right-side local PDF viewer loaded SOP_FrontDesk_Aurora.pdf
     const pdfPane = page.getByLabel("Viewer PDF documento citato");
