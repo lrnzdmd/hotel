@@ -10,6 +10,8 @@ from app.models.enums import (
     CardBrand,
     ChargeCategory,
     FolioEntryType,
+    GuestDocumentType,
+    GuestRegistrationSource,
     HousekeepingStatus,
     PaymentMethod,
     ReservationSource,
@@ -276,6 +278,35 @@ class NightAuditCloseResult:
     marked_no_show: list[ReservationDTO]
 
 
+@dataclass(frozen=True, slots=True)
+class GuestRegistrationData:
+    """Identity fields of one guest, as confirmed by the operator."""
+
+    last_name: str
+    first_name: str
+    is_primary: bool = False
+    sex: str | None = None
+    birth_date: date | None = None
+    birth_place: str | None = None
+    birth_country: str | None = None
+    citizenship: str | None = None
+    document_type: GuestDocumentType | None = None
+    document_number: str | None = None
+    document_issuer: str | None = None
+    document_expiry: date | None = None
+    source: GuestRegistrationSource = GuestRegistrationSource.MANUAL
+
+
+@dataclass(frozen=True, slots=True)
+class GuestRegistrationDTO:
+    id: UUID
+    reservation_id: UUID
+    data: GuestRegistrationData
+    missing_fields: list[str]
+    purge_after: date | None
+    created_at: datetime
+
+
 class PMSAdapter(Protocol):
     """Decoupled PMS abstraction (Mini-PMS built-in; Mews/Cloudbeds/Slope drop-in ready)."""
 
@@ -493,3 +524,26 @@ class PMSAdapter(Protocol):
         status: TicketStatus,
         auto_commit: bool = True,
     ) -> TicketDTO: ...
+
+    async def list_guest_registrations(
+        self, property_id: UUID, reservation_id: UUID
+    ) -> list[GuestRegistrationDTO]: ...
+
+    async def save_guest_registration(
+        self,
+        property_id: UUID,
+        reservation_id: UUID,
+        data: GuestRegistrationData,
+        *,
+        actor_user_id: UUID,
+        guest_id: UUID | None = None,
+    ) -> GuestRegistrationDTO: ...
+
+    async def delete_guest_registration(
+        self,
+        property_id: UUID,
+        reservation_id: UUID,
+        guest_id: UUID,
+        *,
+        actor_user_id: UUID,
+    ) -> None: ...

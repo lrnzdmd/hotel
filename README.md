@@ -21,6 +21,7 @@ flowchart LR
     Worker -->|"/v1/embeddings"| Embed["llama-embed (GGUF :ro)"]
     API -->|"/v1/embeddings"| Embed
     API -->|"/v1/chat/completions (--jinja tools)"| Chat["llama-chat (GGUF :ro)"]
+    API -->|"ID document photo (in memory only)"| Vision["llama-vision (GGUF + mmproj :ro)"]
     API -->|"PMSAdapter (transactional lock)"| PG
 ```
 
@@ -29,9 +30,13 @@ flowchart LR
 ## Key Capabilities & Engineering Decisions
 
 - **100% Local & Air-Gapped (`docker-compose.prod.yml`)**:
-  - `postgres`, `redis`, `llama-embed`, `llama-chat`, `backend`, and `worker` run on a Docker `internal: true` network with no outbound Internet or external DNS access.
+  - `postgres`, `redis`, `llama-embed`, `llama-chat`, `llama-vision`, `backend`, and `worker` run on a Docker `internal: true` network with no outbound Internet or external DNS access.
   - `.gguf` weights are mounted read-only (`:ro`), containers run non-root with `read_only: true` and `cap_drop: [ALL]`, and `pdfjs-dist` bundles its worker locally with strict `Content-Security-Policy` headers.
   - Verified automatically in CI via [`backend/scripts/verify_airgap.py`](backend/scripts/verify_airgap.py).
+- **Check-in document scan (privacy by design)**:
+  - A local multimodal model (Qwen3-VL via `llama-server --mmproj`) reads the ID photo; the passport/ID-card MRZ is then re-parsed deterministically and validated with ICAO 9303 check digits, so misread numbers or dates are flagged (or repaired only when the printed side agrees).
+  - The photo travels as in-memory JSON, is never written to disk, DB or logs (SQL parameters are hidden from logs); the operator confirms every field before saving.
+  - Guest cards keep only the fields needed for the police registration and are purged by a nightly worker job `GUEST_REGISTRATION_RETENTION_DAYS` after check-out (immediately for cancelled / no-show bookings).
 - **SQL-First ACLs + Hybrid Retrieval (RRF)**:
   - Single-query PostgreSQL CTE (`acl_chunks`) enforces `property_id`, `min_role`, `status='ready'`, `archived_at IS NULL`, and contract expiry (`valid_to >= CURRENT_DATE`) **before** `pgvector` HNSW cosine ranking and `tsvector` (`italian || simple`) FTS fused via Reciprocal Rank Fusion.
   - Cross-property access always returns **`404 Not Found`** (never `403`) to prevent ID enumeration.

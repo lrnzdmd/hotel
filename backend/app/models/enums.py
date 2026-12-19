@@ -108,6 +108,19 @@ class TicketStatus(StrEnum):
     DONE = "done"
 
 
+class GuestDocumentType(StrEnum):
+    PASSPORT = "passport"
+    ID_CARD = "id_card"
+    DRIVING_LICENSE = "driving_license"
+    RESIDENCE_PERMIT = "residence_permit"
+    OTHER = "other"
+
+
+class GuestRegistrationSource(StrEnum):
+    SCAN = "scan"
+    MANUAL = "manual"
+
+
 class ChatMode(StrEnum):
     SOP = "sop"
     CONTRACTS = "contracts"

@@ -65,6 +65,27 @@ services:
       - "${LLAMA_CHAT_CTX_SIZE:-16384}"
       - "--jinja"
 
+  # Reads ID documents at check-in (multimodal model + projector). Images are never stored.
+  llama-vision:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    profiles: ["ai"]
+    ports:
+      - "127.0.0.1:8083:8083"
+    volumes:
+      - ./models:/models:ro
+    command:
+      - "--model"
+      - "/models/${LLAMA_VISION_MODEL:-Qwen3VL-4B-Instruct-Q4_K_M.gguf}"
+      - "--mmproj"
+      - "/models/${LLAMA_VISION_MMPROJ:-mmproj-Qwen3VL-4B-Instruct-Q8_0.gguf}"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8083"
+      - "--ctx-size"
+      - "8192"
+      - "--jinja"
+
   backend:
     build:
       context: ./backend
@@ -76,6 +97,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       LLAMA_EMBED_URL: http://llama-embed:8081
       LLAMA_CHAT_URL: http://llama-chat:8082
+      LLAMA_VISION_URL: http://llama-vision:8083
       CORS_ORIGINS: '["http://localhost:5173","http://localhost:8080"]'
     ports:
       - "127.0.0.1:8000:8000"
@@ -99,6 +121,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       LLAMA_EMBED_URL: http://llama-embed:8081
       LLAMA_CHAT_URL: http://llama-chat:8082
+      LLAMA_VISION_URL: http://llama-vision:8083
     volumes:
       - uploads_data:/app/uploads
     depends_on:

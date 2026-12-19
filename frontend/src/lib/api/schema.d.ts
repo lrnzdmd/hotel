@@ -616,6 +616,69 @@ export interface paths {
         patch: operations["updatePmsTicketStatus"];
         trace?: never;
     };
+    "/api/properties/{property_id}/pms/reservations/{reservation_id}/guests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Guests
+         * @description Guest cards registered on a reservation (lead guest first).
+         */
+        get: operations["listGuests"];
+        put?: never;
+        /**
+         * Create Guest
+         * @description Save a guest card confirmed by the operator.
+         */
+        post: operations["createGuest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/properties/{property_id}/pms/reservations/{reservation_id}/guests/{guest_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Guest */
+        put: operations["updateGuest"];
+        post?: never;
+        /** Delete Guest */
+        delete: operations["deleteGuest"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/properties/{property_id}/pms/reservations/{reservation_id}/guests/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Scan Guest Document
+         * @description Read an ID document photo with the local vision model. Nothing is saved: the image is
+         *     discarded at the end of the request and the operator confirms the fields before saving.
+         */
+        post: operations["scanGuestDocument"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/properties/{property_id}/chat/stream": {
         parameters: {
             query?: never;
@@ -1192,6 +1255,35 @@ export interface components {
             /** Archived At */
             archived_at: string | null;
         };
+        /** DocumentScanRequest */
+        DocumentScanRequest: {
+            /**
+             * Front
+             * @description Foto fronte in base64
+             */
+            front: string;
+            /**
+             * Back
+             * @description Foto retro in base64 (facoltativa)
+             */
+            back?: string | null;
+        };
+        /** DocumentScanResponse */
+        DocumentScanResponse: {
+            fields: components["schemas"]["GuestRegistrationFields"];
+            /** Verified Fields */
+            verified_fields: string[];
+            /** Mrz Found */
+            mrz_found: boolean;
+            /** Mrz Valid */
+            mrz_valid: boolean;
+            /** Mrz Failed Checks */
+            mrz_failed_checks: string[];
+            /** Warnings */
+            warnings: string[];
+            /** Retention Days */
+            retention_days: number;
+        };
         /**
          * DocumentStatus
          * @enum {string}
@@ -1311,6 +1403,117 @@ export interface components {
             /** Departures */
             departures: components["schemas"]["ReservationResponse"][];
         };
+        /**
+         * GuestDocumentType
+         * @enum {string}
+         */
+        GuestDocumentType: "passport" | "id_card" | "driving_license" | "residence_permit" | "other";
+        /** GuestRegistrationFields */
+        GuestRegistrationFields: {
+            /** Last Name */
+            last_name?: string | null;
+            /** First Name */
+            first_name?: string | null;
+            /** Sex */
+            sex?: ("M" | "F") | null;
+            /** Birth Date */
+            birth_date?: string | null;
+            /** Birth Place */
+            birth_place?: string | null;
+            /** Birth Country */
+            birth_country?: string | null;
+            /** Citizenship */
+            citizenship?: string | null;
+            document_type?: components["schemas"]["GuestDocumentType"] | null;
+            /** Document Number */
+            document_number?: string | null;
+            /** Document Issuer */
+            document_issuer?: string | null;
+            /** Document Expiry */
+            document_expiry?: string | null;
+        };
+        /** GuestRegistrationRequest */
+        GuestRegistrationRequest: {
+            /** Last Name */
+            last_name: string;
+            /** First Name */
+            first_name: string;
+            /** Sex */
+            sex?: ("M" | "F") | null;
+            /** Birth Date */
+            birth_date?: string | null;
+            /** Birth Place */
+            birth_place?: string | null;
+            /** Birth Country */
+            birth_country?: string | null;
+            /** Citizenship */
+            citizenship?: string | null;
+            document_type?: components["schemas"]["GuestDocumentType"] | null;
+            /** Document Number */
+            document_number?: string | null;
+            /** Document Issuer */
+            document_issuer?: string | null;
+            /** Document Expiry */
+            document_expiry?: string | null;
+            /**
+             * Is Primary
+             * @default false
+             */
+            is_primary: boolean;
+            /** @default manual */
+            source: components["schemas"]["GuestRegistrationSource"];
+        };
+        /** GuestRegistrationResponse */
+        GuestRegistrationResponse: {
+            /** Last Name */
+            last_name: string;
+            /** First Name */
+            first_name: string;
+            /** Sex */
+            sex?: ("M" | "F") | null;
+            /** Birth Date */
+            birth_date?: string | null;
+            /** Birth Place */
+            birth_place?: string | null;
+            /** Birth Country */
+            birth_country?: string | null;
+            /** Citizenship */
+            citizenship?: string | null;
+            document_type?: components["schemas"]["GuestDocumentType"] | null;
+            /** Document Number */
+            document_number?: string | null;
+            /** Document Issuer */
+            document_issuer?: string | null;
+            /** Document Expiry */
+            document_expiry?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Reservation Id
+             * Format: uuid
+             */
+            reservation_id: string;
+            /** Is Primary */
+            is_primary: boolean;
+            source: components["schemas"]["GuestRegistrationSource"];
+            /** Missing Fields */
+            missing_fields: string[];
+            /** Purge After */
+            purge_after: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * GuestRegistrationSource
+         * @enum {string}
+         */
+        GuestRegistrationSource: "scan" | "manual";
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -3196,6 +3399,178 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ServiceTicketResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    listGuests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reservation_id: string;
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuestRegistrationResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    createGuest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reservation_id: string;
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuestRegistrationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuestRegistrationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    updateGuest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reservation_id: string;
+                guest_id: string;
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GuestRegistrationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GuestRegistrationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deleteGuest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reservation_id: string;
+                guest_id: string;
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    scanGuestDocument: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reservation_id: string;
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentScanRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentScanResponse"];
                 };
             };
             /** @description Validation Error */

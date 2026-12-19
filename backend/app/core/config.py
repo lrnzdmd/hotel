@@ -31,6 +31,13 @@ class Settings(BaseSettings):
     embedding_dim: int = 1024
     embedding_timeout_seconds: float = 30.0
     chat_timeout_seconds: float = 90.0
+    # Local multimodal llama-server (e.g. Qwen3-VL with --mmproj) used to read ID documents.
+    llama_vision_url: str = "http://localhost:8083"
+    vision_timeout_seconds: float = 120.0
+    max_scan_image_mb: int = 10
+    # Days after check-out (or cancellation / no show) before a guest's identity data is
+    # deleted. Set it with your privacy consultant; the document image is never stored.
+    guest_registration_retention_days: int = Field(default=30, ge=1)
 
     session_secret: str = Field(default=_DEV_DEFAULT_SESSION_SECRET, min_length=16)
     session_cookie_name: str = "hotel_session"

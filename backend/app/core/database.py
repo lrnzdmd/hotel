@@ -21,6 +21,8 @@ def create_engine() -> AsyncEngine:
         settings.database_url,
         pool_pre_ping=True,
         echo=settings.app_env == "development",
+        # Guest data (names, ID documents) must never end up in logs or error messages.
+        hide_parameters=True,
     )
 
 

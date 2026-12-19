@@ -49,6 +49,12 @@ export type FolioAdjustmentRequest = components["schemas"]["FolioAdjustmentReque
 export type NightAuditResponse = components["schemas"]["NightAuditResponse"];
 export type NightAuditCloseRequest = components["schemas"]["NightAuditCloseRequest"];
 export type NightAuditCloseResponse = components["schemas"]["NightAuditCloseResponse"];
+export type GuestDocumentType = components["schemas"]["GuestDocumentType"];
+export type GuestRegistrationFields = components["schemas"]["GuestRegistrationFields"];
+export type GuestRegistrationRequest = components["schemas"]["GuestRegistrationRequest"];
+export type GuestRegistrationResponse = components["schemas"]["GuestRegistrationResponse"];
+export type DocumentScanRequest = components["schemas"]["DocumentScanRequest"];
+export type DocumentScanResponse = components["schemas"]["DocumentScanResponse"];
 
 export function formatEuro(value: string | number): string {
   const num = typeof value === "string" ? Number(value) : value;
@@ -225,10 +231,7 @@ export function listDocuments(
   );
 }
 
-export function uploadDocument(
-  propertyId: string,
-  formData: FormData,
-): Promise<DocumentResponse> {
+export function uploadDocument(propertyId: string, formData: FormData): Promise<DocumentResponse> {
   return apiFetch<DocumentResponse>(`/api/properties/${propertyId}/documents/`, {
     method: "POST",
     body: formData,
@@ -277,13 +280,10 @@ export function updateRoomHousekeeping(
   roomId: string,
   housekeeping_status: HousekeepingStatus,
 ): Promise<RoomResponse> {
-  return apiFetch<RoomResponse>(
-    `/api/properties/${propertyId}/pms/rooms/${roomId}/housekeeping`,
-    {
-      method: "PATCH",
-      body: JSON.stringify({ housekeeping_status }),
-    },
-  );
+  return apiFetch<RoomResponse>(`/api/properties/${propertyId}/pms/rooms/${roomId}/housekeeping`, {
+    method: "PATCH",
+    body: JSON.stringify({ housekeeping_status }),
+  });
 }
 
 export function listPmsTickets(
@@ -304,19 +304,13 @@ export function updatePmsTicketStatus(
   ticketId: string,
   status: TicketStatus,
 ): Promise<ServiceTicketResponse> {
-  return apiFetch<ServiceTicketResponse>(
-    `/api/properties/${propertyId}/pms/tickets/${ticketId}`,
-    {
-      method: "PATCH",
-      body: JSON.stringify({ status }),
-    },
-  );
+  return apiFetch<ServiceTicketResponse>(`/api/properties/${propertyId}/pms/tickets/${ticketId}`, {
+    method: "PATCH",
+    body: JSON.stringify({ status }),
+  });
 }
 
-function dispatchSseFrame(
-  rawFrame: string,
-  onEvent: (event: ChatStreamEvent) => void,
-): void {
+function dispatchSseFrame(rawFrame: string, onEvent: (event: ChatStreamEvent) => void): void {
   const trimmed = rawFrame.trim();
   if (!trimmed) return;
 
@@ -439,9 +433,7 @@ export function fetchAuditLog(
   if (params?.limit !== undefined) sp.set("limit", String(params.limit));
   if (params?.offset !== undefined) sp.set("offset", String(params.offset));
   const qs = sp.toString();
-  return apiFetch<AuditLogResponse>(
-    `/api/properties/${propertyId}/audit/${qs ? `?${qs}` : ""}`,
-  );
+  return apiFetch<AuditLogResponse>(`/api/properties/${propertyId}/audit/${qs ? `?${qs}` : ""}`);
 }
 
 export function getFrontDeskToday(
@@ -570,11 +562,71 @@ export function closeBusinessDay(
   });
 }
 
-export function getRevenueSummary(
-  propertyId: string,
-  days = 30,
-): Promise<RevenueSummaryResponse> {
+export function getRevenueSummary(propertyId: string, days = 30): Promise<RevenueSummaryResponse> {
   return apiFetch<RevenueSummaryResponse>(
     `/api/properties/${propertyId}/pms/revenue/summary?days=${days}`,
   );
+}
+
+function guestsUrl(propertyId: string, reservationId: string): string {
+  return `/api/properties/${propertyId}/pms/reservations/${reservationId}/guests`;
+}
+
+export function listGuests(
+  propertyId: string,
+  reservationId: string,
+): Promise<GuestRegistrationResponse[]> {
+  return apiFetch<GuestRegistrationResponse[]>(guestsUrl(propertyId, reservationId));
+}
+
+export function saveGuest(
+  propertyId: string,
+  reservationId: string,
+  payload: GuestRegistrationRequest,
+  guestId?: string,
+): Promise<GuestRegistrationResponse> {
+  const base = guestsUrl(propertyId, reservationId);
+  return apiFetch<GuestRegistrationResponse>(guestId ? `${base}/${guestId}` : base, {
+    method: guestId ? "PUT" : "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteGuest(
+  propertyId: string,
+  reservationId: string,
+  guestId: string,
+): Promise<void> {
+  return apiFetch<void>(`${guestsUrl(propertyId, reservationId)}/${guestId}`, {
+    method: "DELETE",
+  });
+}
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Foto non leggibile."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/**
+ * The photos travel as JSON (base64) so that no proxy or server spools them to a temporary
+ * file: they are read by the local model in memory and discarded. Nothing is stored.
+ */
+export async function scanGuestDocument(
+  propertyId: string,
+  reservationId: string,
+  front: Blob,
+  back?: Blob | null,
+): Promise<DocumentScanResponse> {
+  const payload: DocumentScanRequest = {
+    front: await blobToDataUrl(front),
+    back: back ? await blobToDataUrl(back) : null,
+  };
+  return apiFetch<DocumentScanResponse>(`${guestsUrl(propertyId, reservationId)}/scan`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }

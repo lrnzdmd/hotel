@@ -49,6 +49,7 @@ from app.services.pms.base import (
     RoomMoveResult,
     TicketDTO,
 )
+from app.services.pms.guest_registry import GuestRegistryMixin
 
 ACTIVE_RESERVATION_STATUSES = (
     ReservationStatus.CHECKED_IN.value,
@@ -229,7 +230,7 @@ def _to_ticket_dto(ticket: ServiceTicket, room_number: str) -> TicketDTO:
     )
 
 
-class MiniPMSAdapter:
+class MiniPMSAdapter(GuestRegistryMixin):
     """Built-in PostgreSQL Mini-PMS implementing the PMSAdapter protocol."""
 
     def __init__(self, db: AsyncSession) -> None:
@@ -1604,6 +1605,14 @@ class MiniPMSAdapter:
         if unpaid_departures:
             warnings.append(
                 f"{len(unpaid_departures)} ospiti partiti con il conto ancora da saldare."
+            )
+        unregistered = await self.reservations_missing_registration(
+            [r.id for r in reservations if r.status == ReservationStatus.CHECKED_IN.value]
+        )
+        if unregistered:
+            warnings.append(
+                f"{len(unregistered)} camere in casa senza scheda ospite: compilala dal "
+                "documento prima di inviare le schedine alla Questura."
             )
         if adjustment_lines:
             warnings.append(

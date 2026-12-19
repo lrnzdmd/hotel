@@ -27,6 +27,8 @@ from app.models.enums import (
     CardBrand,
     ChargeCategory,
     FolioEntryType,
+    GuestDocumentType,
+    GuestRegistrationSource,
     HousekeepingStatus,
     PaymentMethod,
     ReservationSource,
@@ -53,6 +55,8 @@ _FOLIO_TYPE_SQL = ", ".join(f"'{t.value}'" for t in FolioEntryType)
 _CHARGE_CAT_SQL = ", ".join(f"'{c.value}'" for c in ChargeCategory)
 _PAY_METHOD_SQL = ", ".join(f"'{m.value}'" for m in PaymentMethod)
 _CARD_BRAND_SQL = ", ".join(f"'{b.value}'" for b in CardBrand)
+_GUEST_DOC_SQL = ", ".join(f"'{d.value}'" for d in GuestDocumentType)
+_GUEST_SRC_SQL = ", ".join(f"'{s.value}'" for s in GuestRegistrationSource)
 
 
 class Room(Base):
@@ -289,3 +293,61 @@ class NightAudit(Base):
     )
 
     closer: Mapped[User | None] = relationship()
+
+
+class GuestRegistration(Base):
+    """Guest identity record for the police registration (schedina Alloggiati).
+
+    Only the fields the law requires are kept (never the document image) and the rows are
+    purged automatically once the stay is over and the retention period has passed.
+    """
+
+    __tablename__ = "guest_registrations"
+    __table_args__ = (
+        CheckConstraint("sex IS NULL OR sex IN ('M', 'F')", name="ck_guest_registrations_sex"),
+        CheckConstraint(
+            f"document_type IS NULL OR document_type IN ({_GUEST_DOC_SQL})",
+            name="ck_guest_registrations_document_type",
+        ),
+        CheckConstraint(f"source IN ({_GUEST_SRC_SQL})", name="ck_guest_registrations_source"),
+    )
+
+    id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
+    property_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("properties.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    reservation_id: Mapped[UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("reservations.id", ondelete="CASCADE"),
+        index=True,
+        nullable=False,
+    )
+    is_primary: Mapped[bool] = mapped_column(default=False, nullable=False)
+    last_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    first_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    sex: Mapped[str | None] = mapped_column(String(1), nullable=True)
+    birth_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    birth_place: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    birth_country: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    citizenship: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    document_type: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    document_number: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    document_issuer: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    document_expiry: Mapped[date | None] = mapped_column(Date, nullable=True)
+    source: Mapped[str] = mapped_column(
+        String(16), default=GuestRegistrationSource.MANUAL.value, nullable=False
+    )
+    created_by: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )

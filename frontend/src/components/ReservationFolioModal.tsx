@@ -6,6 +6,7 @@ import {
   CreditCard,
   LogIn,
   LogOut,
+  IdCard,
   Percent,
   PlusCircle,
   Receipt,
@@ -16,6 +17,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 
+import { GuestRegistrationPanel } from "@/components/GuestRegistrationPanel";
 import { Button } from "@/components/ui/button";
 import {
   ApiError,
@@ -29,6 +31,7 @@ import {
   formatEuro,
   getReservationFolio,
   type HousekeepingStatus,
+  listGuests,
   listPmsRooms,
   type PaymentMethod,
   postFolioAdjustment,
@@ -39,7 +42,7 @@ import {
   updateReservation,
 } from "@/lib/api/client";
 
-export type WorkspaceTabMode = "folio" | "stay";
+export type WorkspaceTabMode = "folio" | "stay" | "guests";
 type BillingWindowFilter = "all" | "window1" | "window2" | "payments";
 
 const CHARGE_LABELS: Record<ChargeCategory, string> = {
@@ -117,6 +120,10 @@ export function ReservationFolioModal({
 }: ReservationFolioModalProps) {
   const queryClient = useQueryClient();
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTabMode>(initialTab);
+  const guestsQuery = useQuery({
+    queryKey: ["guests", propertyId, reservationId],
+    queryFn: () => listGuests(propertyId, reservationId),
+  });
   const [windowFilter, setWindowFilter] = useState<BillingWindowFilter>("all");
   const [entryType, setEntryType] = useState<FolioEntryType>(initialEntryType);
   const [chargeCategory, setChargeCategory] = useState<ChargeCategory>("minibar");
@@ -445,6 +452,18 @@ export function ReservationFolioModal({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {(res.status === "confirmed" || res.status === "checked_in") &&
+                  guestsQuery.isSuccess &&
+                  guestsQuery.data.length === 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setWorkspaceTab("guests")}
+                      className="inline-flex items-center gap-1 rounded-lg border border-amber-400/60 bg-amber-400/10 px-2.5 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-400/20"
+                    >
+                      <IdCard className="h-4 w-4" aria-hidden="true" />
+                      Scheda ospite mancante
+                    </button>
+                  )}
                 {res.status === "confirmed" && (
                   <>
                     {!res.room_number && (
@@ -531,6 +550,20 @@ export function ReservationFolioModal({
               }
             >
               Soggiorno &amp; Modifica
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActionError(null);
+                setWorkspaceTab("guests");
+              }}
+              className={
+                workspaceTab === "guests"
+                  ? "rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-slate-900"
+                  : "rounded-lg px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
+              }
+            >
+              Ospiti &amp; Documenti
             </button>
           </div>
         </div>
@@ -986,6 +1019,10 @@ export function ReservationFolioModal({
                 </div>
               </div>
             </div>
+          )}
+
+          {res && workspaceTab === "guests" && (
+            <GuestRegistrationPanel propertyId={propertyId} reservation={res} />
           )}
 
           {res && workspaceTab === "stay" && (
