@@ -32,30 +32,23 @@ import {
   type ReservationStatus,
   type RoomResponse,
 } from "@/lib/api/client";
+import { formatDate, useI18n } from "@/i18n";
 
 type FrontDeskListTab = "arrivals" | "in_house" | "departures";
 
-const SOURCE_LABELS: Record<ReservationSource, string> = {
-  direct: "Diretto",
-  ota: "OTA",
-  to: "Tour Operator",
-  corporate: "Corporate",
-  mice: "MICE",
+const STATUS_BADGE: Record<ReservationStatus, string> = {
+  confirmed: "bg-sky-50 text-sky-800 border-sky-200",
+  checked_in: "bg-emerald-50 text-emerald-800 border-emerald-200",
+  checked_out: "bg-stone-100 text-stone-700 border-stone-200",
+  cancelled: "bg-red-50 text-red-700 border-red-200",
+  no_show: "bg-amber-100 text-amber-900 border-amber-200",
 };
 
-const STATUS_BADGE: Record<ReservationStatus, { label: string; className: string }> = {
-  confirmed: { label: "In arrivo", className: "bg-sky-50 text-sky-800 border-sky-200" },
-  checked_in: { label: "In-House", className: "bg-emerald-50 text-emerald-800 border-emerald-200" },
-  checked_out: { label: "Partito", className: "bg-stone-100 text-stone-700 border-stone-200" },
-  cancelled: { label: "Cancellata", className: "bg-red-50 text-red-700 border-red-200" },
-  no_show: { label: "No-Show", className: "bg-amber-100 text-amber-900 border-amber-200" },
-};
-
-const HK_META: Record<HousekeepingStatus, { label: string; dotClass: string; textClass: string }> = {
-  clean: { label: "Pulita", dotClass: "bg-emerald-500", textClass: "text-emerald-700" },
-  inspecting: { label: "In controllo", dotClass: "bg-sky-500", textClass: "text-sky-700" },
-  dirty: { label: "Sporca", dotClass: "bg-red-500", textClass: "text-red-700" },
-  out_of_order: { label: "OOO", dotClass: "bg-stone-500", textClass: "text-stone-600" },
+const HK_META: Record<HousekeepingStatus, { dotClass: string; textClass: string }> = {
+  clean: { dotClass: "bg-emerald-500", textClass: "text-emerald-700" },
+  inspecting: { dotClass: "bg-sky-500", textClass: "text-sky-700" },
+  dirty: { dotClass: "bg-red-500", textClass: "text-red-700" },
+  out_of_order: { dotClass: "bg-stone-500", textClass: "text-stone-600" },
 };
 
 interface SelectedWorkspaceState {
@@ -69,6 +62,7 @@ interface FrontDeskViewProps {
 }
 
 export function FrontDeskView({ propertyId }: FrontDeskViewProps) {
+  const { m } = useI18n();
   const queryClient = useQueryClient();
   const [listTab, setListTab] = useState<FrontDeskListTab>("arrivals");
   const [searchQuery, setSearchQuery] = useState("");
@@ -117,7 +111,7 @@ export function FrontDeskView({ propertyId }: FrontDeskViewProps) {
       invalidatePms();
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.detail : "Check-in non riuscito.");
+      setActionError(err instanceof ApiError ? err.detail : m.frontDesk.checkInFailed);
     },
   });
 
@@ -128,7 +122,7 @@ export function FrontDeskView({ propertyId }: FrontDeskViewProps) {
       invalidatePms();
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.detail : "Check-out non riuscito.");
+      setActionError(err instanceof ApiError ? err.detail : m.frontDesk.checkOutFailed);
     },
   });
 
@@ -183,7 +177,7 @@ export function FrontDeskView({ propertyId }: FrontDeskViewProps) {
             }`}
           >
             <p className="text-[11px] font-semibold uppercase tracking-wide text-sky-900">
-              Arrivi oggi
+              {m.frontDesk.arrivalsToday}
             </p>
             <p className="mt-1 text-2xl font-bold tabular-nums text-sky-950">
               {data.arrivals.length}
@@ -201,7 +195,7 @@ export function FrontDeskView({ propertyId }: FrontDeskViewProps) {
             }`}
           >
             <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-900">
-              Presenti In-House
+              {m.frontDesk.inHouse}
             </p>
             <p className="mt-1 text-2xl font-bold tabular-nums text-emerald-950">
               {data.in_house.length}
@@ -219,7 +213,7 @@ export function FrontDeskView({ propertyId }: FrontDeskViewProps) {
             }`}
           >
             <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-900">
-              Partenze oggi
+              {m.frontDesk.departuresToday}
             </p>
             <p className="mt-1 text-2xl font-bold tabular-nums text-amber-950">
               {data.departures.length}
@@ -228,32 +222,32 @@ export function FrontDeskView({ propertyId }: FrontDeskViewProps) {
 
           <div className="rounded-xl border border-stone-200 bg-white p-3.5 shadow-sm">
             <p className="text-[11px] font-medium uppercase tracking-wide text-stone-500">
-              Occupazione
+              {m.frontDesk.occupancy}
             </p>
             <p className="mt-1 text-xl font-bold tabular-nums text-stone-900">
               {data.occupancy_pct}%
             </p>
             <p className="text-[11px] tabular-nums text-stone-500">
-              {data.occupied_rooms}/{data.total_rooms} camere
+              {m.frontDesk.roomsOf(data.occupied_rooms, data.total_rooms)}
             </p>
           </div>
 
           <div className="rounded-xl border border-stone-200 bg-white p-3.5 shadow-sm">
             <p className="text-[11px] font-medium uppercase tracking-wide text-stone-500">
-              Housekeeping
+              {m.frontDesk.housekeeping}
             </p>
             <p className="mt-1 text-xl font-bold tabular-nums text-emerald-700">
               {data.available_clean_rooms}{" "}
-              <span className="text-xs font-medium text-stone-500">pulite</span>
+              <span className="text-xs font-medium text-stone-500">{m.frontDesk.clean}</span>
             </p>
             <p className="text-[11px] tabular-nums text-red-700">
-              {dirtyRoomCount} da riassettare
+              {m.frontDesk.toClean(dirtyRoomCount)}
             </p>
           </div>
 
           <div className="rounded-xl border border-stone-200 bg-white p-3.5 shadow-sm">
             <p className="text-[11px] font-medium uppercase tracking-wide text-stone-500">
-              ADR oggi
+              {m.frontDesk.adrToday}
             </p>
             <p className="mt-1 text-xl font-bold tabular-nums text-stone-900">
               {formatEuro(data.adr_today)}
@@ -262,7 +256,7 @@ export function FrontDeskView({ propertyId }: FrontDeskViewProps) {
 
           <div className="rounded-xl border border-stone-200 bg-white p-3.5 shadow-sm">
             <p className="text-[11px] font-medium uppercase tracking-wide text-stone-500">
-              RevPAR oggi
+              {m.frontDesk.revparToday}
             </p>
             <p className="mt-1 text-xl font-bold tabular-nums text-stone-900">
               {formatEuro(data.revpar_today)}
@@ -276,11 +270,12 @@ export function FrontDeskView({ propertyId }: FrontDeskViewProps) {
           <div className="flex items-center gap-2.5">
             <Users className="h-5 w-5 text-slate-700" aria-hidden="true" />
             <div>
-              <h2 className="text-lg font-semibold text-stone-900">Front Desk Giornaliero</h2>
+              <h2 className="text-lg font-semibold text-stone-900">{m.frontDesk.title}</h2>
               {data && (
                 <p className="text-xs text-stone-500">
-                  Data operativa: <span className="font-mono font-medium">{data.business_date}</span>{" "}
-                  · Ricavo camere previsto oggi:{" "}
+                  {m.frontDesk.businessDate}{" "}
+                  <span className="font-mono font-medium">{formatDate(data.business_date)}</span> ·{" "}
+                  {m.frontDesk.expectedRevenue}{" "}
                   <span className="font-semibold tabular-nums text-stone-800">
                     {formatEuro(data.expected_room_revenue_today)}
                   </span>
@@ -291,7 +286,7 @@ export function FrontDeskView({ propertyId }: FrontDeskViewProps) {
 
           <Button onClick={() => setShowNewBooking(true)}>
             <Plus className="h-4 w-4" aria-hidden="true" />
-            Nuova Prenotazione
+            {m.frontDesk.newBooking}
           </Button>
         </div>
 
@@ -307,7 +302,7 @@ export function FrontDeskView({ propertyId }: FrontDeskViewProps) {
                   : "rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-100"
               }
             >
-              Arrivi ({data?.arrivals.length ?? 0})
+              {m.frontDesk.tabArrivals(data?.arrivals.length ?? 0)}
             </button>
             <button
               type="button"
@@ -318,7 +313,7 @@ export function FrontDeskView({ propertyId }: FrontDeskViewProps) {
                   : "rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-100"
               }
             >
-              In-House ({data?.in_house.length ?? 0})
+              {m.frontDesk.tabInHouse(data?.in_house.length ?? 0)}
             </button>
             <button
               type="button"
@@ -329,7 +324,7 @@ export function FrontDeskView({ propertyId }: FrontDeskViewProps) {
                   : "rounded-lg border border-stone-200 bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-100"
               }
             >
-              Partenze ({data?.departures.length ?? 0})
+              {m.frontDesk.tabDepartures(data?.departures.length ?? 0)}
             </button>
           </div>
 
@@ -341,26 +336,26 @@ export function FrontDeskView({ propertyId }: FrontDeskViewProps) {
               />
               <input
                 type="search"
-                aria-label="Filtra lista front desk"
+                aria-label={m.frontDesk.filterLabel}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cerca ospite, camera o codice..."
+                placeholder={m.frontDesk.filterPlaceholder}
                 className="w-56 rounded-lg border border-stone-300 bg-white py-1.5 pl-8 pr-2.5 text-xs text-stone-900 placeholder:text-stone-400 focus:border-slate-900 focus:outline-none"
               />
             </div>
 
             <select
-              aria-label="Filtra per canale"
+              aria-label={m.frontDesk.channelLabel}
               value={channelFilter}
               onChange={(e) => setChannelFilter(e.target.value as ReservationSource | "all")}
               className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-800"
             >
-              <option value="all">Tutti i canali</option>
-              <option value="direct">Diretto</option>
-              <option value="ota">OTA</option>
-              <option value="corporate">Corporate</option>
-              <option value="to">Tour Operator</option>
-              <option value="mice">MICE</option>
+              <option value="all">{m.frontDesk.allChannels}</option>
+              {(["direct", "ota", "corporate", "to", "mice"] as const).map((s) => (
+                <option key={s} value={s}>
+                  {m.sources[s]}
+                </option>
+              ))}
             </select>
 
             <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:bg-stone-50">
@@ -370,7 +365,7 @@ export function FrontDeskView({ propertyId }: FrontDeskViewProps) {
                 onChange={(e) => setOnlyOpenBalance(e.target.checked)}
                 className="rounded border-stone-300"
               />
-              Solo saldo aperto
+              {m.frontDesk.onlyOpenBalance}
             </label>
           </div>
         </div>
@@ -385,12 +380,12 @@ export function FrontDeskView({ propertyId }: FrontDeskViewProps) {
         )}
 
         {todayQuery.isPending && (
-          <p className="mt-4 text-sm text-stone-600">Caricamento lista movimenti...</p>
+          <p className="mt-4 text-sm text-stone-600">{m.frontDesk.loading}</p>
         )}
 
         {todayQuery.isSuccess && rows.length === 0 && (
           <p className="mt-4 rounded-xl bg-stone-50 p-6 text-center text-sm text-stone-600">
-            Nessun movimento corrispondente ai filtri selezionati.
+            {m.frontDesk.empty}
           </p>
         )}
 
@@ -399,18 +394,22 @@ export function FrontDeskView({ propertyId }: FrontDeskViewProps) {
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-stone-200 bg-stone-50/70 text-[11px] uppercase tracking-wider text-stone-500">
-                  <th className="px-2.5 py-2.5 font-semibold">Camera &amp; HK</th>
-                  <th className="px-2.5 py-2.5 font-semibold">Ospite &amp; Conf.</th>
-                  <th className="px-2.5 py-2.5 font-semibold">Soggiorno</th>
-                  <th className="px-2.5 py-2.5 font-semibold">Canale / Tariffa</th>
-                  <th className="px-2.5 py-2.5 text-right font-semibold">Tariffa/n</th>
-                  <th className="px-2.5 py-2.5 text-right font-semibold">Saldo Folio</th>
-                  <th className="px-2.5 py-2.5 text-right font-semibold">Azioni (I Want To...)</th>
+                  <th className="px-2.5 py-2.5 font-semibold">{m.frontDesk.colRoom}</th>
+                  <th className="px-2.5 py-2.5 font-semibold">{m.frontDesk.colGuest}</th>
+                  <th className="px-2.5 py-2.5 font-semibold">{m.frontDesk.colStay}</th>
+                  <th className="px-2.5 py-2.5 font-semibold">{m.frontDesk.colChannel}</th>
+                  <th className="px-2.5 py-2.5 text-right font-semibold">{m.frontDesk.colRate}</th>
+                  <th className="px-2.5 py-2.5 text-right font-semibold">
+                    {m.frontDesk.colBalance}
+                  </th>
+                  <th className="px-2.5 py-2.5 text-right font-semibold">
+                    {m.frontDesk.colActions}
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-100">
                 {rows.map((res) => {
-                  const st = STATUS_BADGE[res.status];
+                  const stClass = STATUS_BADGE[res.status];
                   const roomObj = res.room_number ? roomByNumber.get(res.room_number) : undefined;
                   const hkMeta = roomObj ? HK_META[roomObj.housekeeping_status] : null;
                   const dirtyArrivalWarning =
@@ -435,20 +434,20 @@ export function FrontDeskView({ propertyId }: FrontDeskViewProps) {
                                     className={`h-2 w-2 rounded-full ${hkMeta.dotClass}`}
                                     aria-hidden="true"
                                   />
-                                  {hkMeta.label}
+                                  {roomObj && m.hk[roomObj.housekeeping_status]}
                                 </span>
                               )}
                             </div>
                             {dirtyArrivalWarning && (
                               <span className="inline-flex items-center gap-1 rounded bg-red-50 px-1.5 py-0.5 text-[10px] font-semibold text-red-700">
                                 <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-                                Camera sporca
+                                {m.frontDesk.dirtyRoom}
                               </span>
                             )}
                           </div>
                         ) : (
                           <span className="rounded bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
-                            Da assegnare
+                            {m.frontDesk.toAssign}
                           </span>
                         )}
                       </td>
@@ -463,32 +462,30 @@ export function FrontDeskView({ propertyId }: FrontDeskViewProps) {
                             {res.guest_name}
                           </button>
                           <span
-                            className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${st.className}`}
+                            className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${stClass}`}
                           >
-                            {st.label}
+                            {m.resStatus[res.status]}
                           </span>
                         </div>
                         <p className="mt-0.5 text-[11px] text-stone-500">
                           <span className="font-mono text-stone-600">
                             #{res.id.slice(0, 8).toUpperCase()}
                           </span>{" "}
-                          · {res.adults}A{res.children > 0 ? `/${res.children}B` : ""}
+                          · {m.frontDesk.pax(res.adults, res.children)}
                           {res.notes ? ` · ${res.notes}` : ""}
                         </p>
                       </td>
 
                       <td className="whitespace-nowrap px-2.5 py-3 tabular-nums text-stone-700">
                         <p className="font-medium">
-                          {res.check_in} → {res.check_out}
+                          {formatDate(res.check_in)} → {formatDate(res.check_out)}
                         </p>
-                        <p className="text-[11px] text-stone-500">
-                          {res.nights} {res.nights === 1 ? "notte" : "notti"}
-                        </p>
+                        <p className="text-[11px] text-stone-500">{m.common.nights(res.nights)}</p>
                       </td>
 
                       <td className="px-2.5 py-3 text-stone-700">
                         <p className="font-medium">
-                          {SOURCE_LABELS[res.source]}
+                          {m.sources[res.source]}
                           {res.partner_name ? ` · ${res.partner_name}` : ""}
                         </p>
                         <p className="text-[11px] text-stone-500">{res.rate_plan}</p>
@@ -518,7 +515,7 @@ export function FrontDeskView({ propertyId }: FrontDeskViewProps) {
                             onClick={() => openReservationWorkspace(res.id)}
                           >
                             <Receipt className="h-3.5 w-3.5" aria-hidden="true" />
-                            Conto
+                            {m.frontDesk.folio}
                           </Button>
 
                           {res.status === "confirmed" && (
@@ -548,11 +545,11 @@ export function FrontDeskView({ propertyId }: FrontDeskViewProps) {
                             <Button
                               variant="ghost"
                               size="sm"
-                              aria-label={`Azioni rapide per ${res.guest_name}`}
+                              aria-label={m.frontDesk.actionsFor(res.guest_name)}
                               aria-expanded={menuOpen}
                               onClick={() => setOpenMenuId(menuOpen ? null : res.id)}
                             >
-                              Azioni
+                              {m.frontDesk.actions}
                               <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
                             </Button>
                             {menuOpen && (
@@ -563,36 +560,50 @@ export function FrontDeskView({ propertyId }: FrontDeskViewProps) {
                                 <button
                                   type="button"
                                   role="menuitem"
-                                  onClick={() => openReservationWorkspace(res.id, "folio", "payment")}
+                                  onClick={() =>
+                                    openReservationWorkspace(res.id, "folio", "payment")
+                                  }
                                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-stone-800 hover:bg-stone-100"
                                 >
-                                  <Receipt className="h-3.5 w-3.5 text-stone-500" aria-hidden="true" />
-                                  Apri Scheda &amp; Folio
+                                  <Receipt
+                                    className="h-3.5 w-3.5 text-stone-500"
+                                    aria-hidden="true"
+                                  />
+                                  {m.frontDesk.openFolio}
                                 </button>
                                 <button
                                   type="button"
                                   role="menuitem"
-                                  onClick={() => openReservationWorkspace(res.id, "folio", "payment")}
+                                  onClick={() =>
+                                    openReservationWorkspace(res.id, "folio", "payment")
+                                  }
                                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-emerald-800 hover:bg-emerald-50"
                                 >
-                                  Registra Incasso
+                                  {m.frontDesk.recordPayment}
                                 </button>
                                 <button
                                   type="button"
                                   role="menuitem"
-                                  onClick={() => openReservationWorkspace(res.id, "folio", "charge")}
+                                  onClick={() =>
+                                    openReservationWorkspace(res.id, "folio", "charge")
+                                  }
                                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-stone-800 hover:bg-stone-100"
                                 >
-                                  Addebita Extra
+                                  {m.frontDesk.postExtra}
                                 </button>
                                 <button
                                   type="button"
                                   role="menuitem"
-                                  onClick={() => openReservationWorkspace(res.id, "stay", "payment")}
+                                  onClick={() =>
+                                    openReservationWorkspace(res.id, "stay", "payment")
+                                  }
                                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs text-stone-800 hover:bg-stone-100"
                                 >
-                                  <Sparkles className="h-3.5 w-3.5 text-stone-500" aria-hidden="true" />
-                                  Modifica / Camera
+                                  <Sparkles
+                                    className="h-3.5 w-3.5 text-stone-500"
+                                    aria-hidden="true"
+                                  />
+                                  {m.frontDesk.editRoom}
                                 </button>
                               </div>
                             )}

@@ -33,36 +33,33 @@ import {
   rejectActionProposal,
   type Role,
 } from "@/lib/api/client";
+import { useI18n } from "@/i18n";
 
-const STATUS_META: Record<ActionProposalStatus, { label: string; badge: string }> = {
-  proposed: { label: "Da confermare", badge: "bg-amber-100 text-amber-900" },
-  pending_approval: { label: "In attesa Direzione", badge: "bg-purple-100 text-purple-900" },
-  executed: { label: "Eseguita", badge: "bg-emerald-100 text-emerald-900" },
-  rejected: { label: "Annullata", badge: "bg-stone-200 text-stone-700" },
-  expired: { label: "Scaduta", badge: "bg-stone-200 text-stone-700" },
+const STATUS_BADGE: Record<ActionProposalStatus, string> = {
+  proposed: "bg-amber-100 text-amber-900",
+  pending_approval: "bg-purple-100 text-purple-900",
+  executed: "bg-emerald-100 text-emerald-900",
+  rejected: "bg-stone-200 text-stone-700",
+  expired: "bg-stone-200 text-stone-700",
 };
 
-const ACTION_META: Record<ActionType, { label: string; icon: LucideIcon; iconClass?: string }> = {
-  move_guest_room: { label: "Cambio Camera PMS", icon: ArrowRightLeft },
-  request_upgrade_approval: {
-    label: "Richiesta Upgrade Direzione",
-    icon: Crown,
-    iconClass: "text-purple-700",
-  },
-  create_ticket: { label: "Segnalazione Reparto", icon: Wrench },
-  check_in: { label: "Check-in", icon: LogIn },
-  check_out: { label: "Check-out", icon: LogOut },
-  create_reservation: { label: "Nuova Prenotazione", icon: CalendarPlus },
-  update_reservation: { label: "Modifica Prenotazione", icon: CalendarCog },
-  cancel_reservation: { label: "Cancellazione Prenotazione", icon: CalendarX },
-  mark_no_show: { label: "No Show", icon: UserX },
-  late_checkout: { label: "Late Check-out", icon: Clock },
-  post_folio_charge: { label: "Addebito sul Conto", icon: Receipt },
-  record_payment: { label: "Incasso", icon: CreditCard },
-  update_housekeeping: { label: "Stato Pulizia Camere", icon: Sparkles },
-  update_ticket_status: { label: "Aggiornamento Segnalazione", icon: ClipboardCheck },
-  folio_adjustment: { label: "Storno / Sconto sul Conto", icon: Undo2, iconClass: "text-amber-700" },
-  close_business_day: { label: "Chiusura Giornata", icon: MoonStar },
+const ACTION_META: Record<ActionType, { icon: LucideIcon; iconClass?: string }> = {
+  move_guest_room: { icon: ArrowRightLeft },
+  request_upgrade_approval: { icon: Crown, iconClass: "text-purple-700" },
+  create_ticket: { icon: Wrench },
+  check_in: { icon: LogIn },
+  check_out: { icon: LogOut },
+  create_reservation: { icon: CalendarPlus },
+  update_reservation: { icon: CalendarCog },
+  cancel_reservation: { icon: CalendarX },
+  mark_no_show: { icon: UserX },
+  late_checkout: { icon: Clock },
+  post_folio_charge: { icon: Receipt },
+  record_payment: { icon: CreditCard },
+  update_housekeeping: { icon: Sparkles },
+  update_ticket_status: { icon: ClipboardCheck },
+  folio_adjustment: { icon: Undo2, iconClass: "text-amber-700" },
+  close_business_day: { icon: MoonStar },
 };
 
 interface ActionProposalCardProps {
@@ -78,6 +75,7 @@ export function ActionProposalCard({
   proposal,
   onUpdated,
 }: ActionProposalCardProps) {
+  const { m } = useI18n();
   const queryClient = useQueryClient();
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -95,9 +93,7 @@ export function ActionProposalCard({
       onUpdated?.(updated);
     },
     onError: (err) => {
-      setErrorMsg(
-        err instanceof ApiError ? err.detail : "Impossibile confermare l'azione sul PMS.",
-      );
+      setErrorMsg(err instanceof ApiError ? err.detail : m.proposal.confirmError);
     },
   });
 
@@ -108,11 +104,10 @@ export function ActionProposalCard({
       onUpdated?.(updated);
     },
     onError: (err) => {
-      setErrorMsg(err instanceof ApiError ? err.detail : "Impossibile annullare la proposta.");
+      setErrorMsg(err instanceof ApiError ? err.detail : m.proposal.rejectError);
     },
   });
 
-  const statusMeta = STATUS_META[proposal.status];
   const actionMeta = ACTION_META[proposal.action_type];
   const ActionIcon = actionMeta.icon;
   const isBusy = confirmMutation.isPending || rejectMutation.isPending;
@@ -130,11 +125,13 @@ export function ActionProposalCard({
             className={`h-4 w-4 ${actionMeta.iconClass ?? "text-stone-700"}`}
             aria-hidden="true"
           />
-          <span>{actionMeta.label}</span>
+          <span>{m.actionTypes[proposal.action_type]}</span>
         </div>
 
-        <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${statusMeta.badge}`}>
-          {statusMeta.label}
+        <span
+          className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${STATUS_BADGE[proposal.status]}`}
+        >
+          {m.proposalStatus[proposal.status]}
         </span>
       </div>
 
@@ -144,12 +141,11 @@ export function ActionProposalCard({
         <div className="mt-3 flex items-center gap-2 rounded-lg border border-purple-200 bg-purple-50 px-3 py-2 text-xs text-purple-900">
           <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>
-            In attesa di approvazione della Direzione (Manager)
             {proposal.action_type === "request_upgrade_approval"
-              ? " perché comporta un upgrade di categoria."
+              ? m.proposal.waitingUpgrade
               : proposal.action_type === "folio_adjustment"
-                ? " perché è uno sconto sul conto dell'ospite."
-                : " perché applica una tariffa scontata."}
+                ? m.proposal.waitingDiscount
+                : m.proposal.waitingRate}
           </span>
         </div>
       )}
@@ -157,7 +153,7 @@ export function ActionProposalCard({
       {proposal.status === "executed" && (
         <div className="mt-3 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>Azione eseguita sul PMS e registrata nel log di sicurezza.</span>
+          <span>{m.proposal.executed}</span>
         </div>
       )}
 
@@ -170,13 +166,9 @@ export function ActionProposalCard({
       {(canConfirm || canReject) && (
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {canConfirm && (
-            <Button
-              size="sm"
-              disabled={isBusy}
-              onClick={() => confirmMutation.mutate()}
-            >
+            <Button size="sm" disabled={isBusy} onClick={() => confirmMutation.mutate()}>
               <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-              {proposal.status === "pending_approval" ? "Approva ed esegui" : "Conferma"}
+              {proposal.status === "pending_approval" ? m.proposal.approve : m.proposal.confirm}
             </Button>
           )}
           {canReject && (
@@ -187,7 +179,7 @@ export function ActionProposalCard({
               onClick={() => rejectMutation.mutate()}
             >
               <XCircle className="h-4 w-4" aria-hidden="true" />
-              {proposal.status === "pending_approval" ? "Rifiuta" : "Annulla"}
+              {proposal.status === "pending_approval" ? m.proposal.reject : m.proposal.cancel}
             </Button>
           )}
         </div>

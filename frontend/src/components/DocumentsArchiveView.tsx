@@ -11,8 +11,6 @@ import {
 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
-import { CATEGORY_LABELS } from "@/components/InstantSearchView";
-import { formatRoleLabel } from "@/components/PropertySelector";
 import { Button } from "@/components/ui/button";
 import {
   ApiError,
@@ -24,13 +22,15 @@ import {
   type Role,
   uploadDocument,
 } from "@/lib/api/client";
+import { type Messages, useI18n } from "@/i18n";
 
-const STATUS_BADGE: Record<DocumentStatus, { label: string; className: string }> = {
-  pending: { label: "In coda", className: "bg-stone-100 text-stone-700" },
-  indexing: { label: "Indicizzazione...", className: "bg-blue-50 text-blue-800" },
-  ready: { label: "Pronto", className: "bg-emerald-50 text-emerald-800" },
-  failed: { label: "Errore", className: "bg-red-50 text-red-800" },
-};
+const STATUS_BADGE: Record<DocumentStatus, { label: (m: Messages) => string; className: string }> =
+  {
+    pending: { label: (m) => m.documents.statusPending, className: "bg-stone-100 text-stone-700" },
+    indexing: { label: (m) => m.documents.statusIndexing, className: "bg-blue-50 text-blue-800" },
+    ready: { label: (m) => m.documents.statusReady, className: "bg-emerald-50 text-emerald-800" },
+    failed: { label: (m) => m.documents.statusFailed, className: "bg-red-50 text-red-800" },
+  };
 
 interface DocumentsArchiveViewProps {
   propertyId: string;
@@ -38,6 +38,7 @@ interface DocumentsArchiveViewProps {
 }
 
 export function DocumentsArchiveView({ propertyId, role }: DocumentsArchiveViewProps) {
+  const { m } = useI18n();
   const queryClient = useQueryClient();
   const canManageDocs = role === "back_office" || role === "manager";
 
@@ -75,7 +76,7 @@ export function DocumentsArchiveView({ propertyId, role }: DocumentsArchiveViewP
       if (err instanceof ApiError) {
         setUploadError(err.detail);
       } else {
-        setUploadError("Errore durante il caricamento del file.");
+        setUploadError(m.documents.uploadError);
       }
     },
   });
@@ -90,7 +91,7 @@ export function DocumentsArchiveView({ propertyId, role }: DocumentsArchiveViewP
   function handleUpload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selectedFile) {
-      setUploadError("Seleziona un file PDF, DOCX o Markdown da caricare.");
+      setUploadError(m.documents.noFile);
       return;
     }
     setUploadError(null);
@@ -111,17 +112,14 @@ export function DocumentsArchiveView({ propertyId, role }: DocumentsArchiveViewP
         <div className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm">
           <div className="flex items-center gap-2">
             <FileUp className="h-5 w-5 text-stone-700" aria-hidden="true" />
-            <h2 className="text-lg font-semibold text-stone-900">Carica documento o contratto</h2>
+            <h2 className="text-lg font-semibold text-stone-900">{m.documents.uploadTitle}</h2>
           </div>
-          <p className="mt-1 text-sm text-stone-600">
-            Formati supportati: PDF, DOCX e Markdown. Il documento viene indicizzato in locale e
-            reso subito ricercabile secondo il ruolo scelto.
-          </p>
+          <p className="mt-1 text-sm text-stone-600">{m.documents.uploadIntro}</p>
 
           <form className="mt-5 grid gap-4 sm:grid-cols-2" onSubmit={handleUpload}>
             <div className="sm:col-span-2">
               <label htmlFor="doc-file" className="block text-sm font-medium text-stone-800">
-                File (PDF, DOCX, MD)
+                {m.documents.file}
               </label>
               <input
                 id="doc-file"
@@ -140,7 +138,7 @@ export function DocumentsArchiveView({ propertyId, role }: DocumentsArchiveViewP
 
             <div>
               <label htmlFor="doc-title" className="block text-sm font-medium text-stone-800">
-                Titolo documento
+                {m.documents.docTitle}
               </label>
               <input
                 id="doc-title"
@@ -148,14 +146,14 @@ export function DocumentsArchiveView({ propertyId, role }: DocumentsArchiveViewP
                 required
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="Es. Contratto Alpitour Estate 2026"
+                placeholder={m.documents.docTitlePlaceholder}
                 className="mt-1.5 block w-full rounded-lg border border-stone-300 px-3 py-2 text-sm text-stone-900"
               />
             </div>
 
             <div>
               <label htmlFor="doc-category" className="block text-sm font-medium text-stone-800">
-                Categoria
+                {m.documents.category}
               </label>
               <select
                 id="doc-category"
@@ -163,7 +161,7 @@ export function DocumentsArchiveView({ propertyId, role }: DocumentsArchiveViewP
                 onChange={(e) => setCategory(e.target.value as DocumentCategory)}
                 className="mt-1.5 block w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900"
               >
-                {Object.entries(CATEGORY_LABELS).map(([val, label]) => (
+                {Object.entries(m.docCategories).map(([val, label]) => (
                   <option key={val} value={val}>
                     {label}
                   </option>
@@ -173,7 +171,7 @@ export function DocumentsArchiveView({ propertyId, role }: DocumentsArchiveViewP
 
             <div>
               <label htmlFor="doc-min-role" className="block text-sm font-medium text-stone-800">
-                Visibilità minima
+                {m.documents.minRole}
               </label>
               <select
                 id="doc-min-role"
@@ -181,15 +179,15 @@ export function DocumentsArchiveView({ propertyId, role }: DocumentsArchiveViewP
                 onChange={(e) => setMinRole(e.target.value as Role)}
                 className="mt-1.5 block w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm text-stone-900"
               >
-                <option value="front_desk">Front Desk (tutto lo staff)</option>
-                <option value="back_office">Back Office e Direzione</option>
-                {role === "manager" && <option value="manager">Solo Direzione</option>}
+                <option value="front_desk">{m.documents.roleAll}</option>
+                <option value="back_office">{m.documents.roleBackOffice}</option>
+                {role === "manager" && <option value="manager">{m.documents.roleManager}</option>}
               </select>
             </div>
 
             <div>
               <label htmlFor="doc-dept" className="block text-sm font-medium text-stone-800">
-                Reparto
+                {m.documents.department}
               </label>
               <input
                 id="doc-dept"
@@ -203,21 +201,21 @@ export function DocumentsArchiveView({ propertyId, role }: DocumentsArchiveViewP
 
             <div>
               <label htmlFor="doc-partner" className="block text-sm font-medium text-stone-800">
-                Partner B2B (opzionale)
+                {m.documents.partner}
               </label>
               <input
                 id="doc-partner"
                 type="text"
                 value={partnerName}
                 onChange={(e) => setPartnerName(e.target.value)}
-                placeholder="Es. Alpitour, Acme Corp"
+                placeholder={m.documents.partnerPlaceholder}
                 className="mt-1.5 block w-full rounded-lg border border-stone-300 px-3 py-2 text-sm text-stone-900"
               />
             </div>
 
             <div>
               <label htmlFor="doc-valid-to" className="block text-sm font-medium text-stone-800">
-                Data scadenza (opzionale)
+                {m.documents.validTo}
               </label>
               <input
                 id="doc-valid-to"
@@ -240,7 +238,7 @@ export function DocumentsArchiveView({ propertyId, role }: DocumentsArchiveViewP
             <div className="sm:col-span-2">
               <Button type="submit" disabled={uploadMutation.isPending}>
                 <FileUp className="h-4 w-4" aria-hidden="true" />
-                {uploadMutation.isPending ? "Caricamento..." : "Carica e indicizza"}
+                {uploadMutation.isPending ? m.documents.uploading : m.documents.upload}
               </Button>
             </div>
           </form>
@@ -250,10 +248,8 @@ export function DocumentsArchiveView({ propertyId, role }: DocumentsArchiveViewP
       <div className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-lg font-semibold text-stone-900">Archivio Documenti</h2>
-            <p className="text-xs text-stone-500">
-              Visualizzi solo i documenti autorizzati per il tuo ruolo ({formatRoleLabel(role)}).
-            </p>
+            <h2 className="text-lg font-semibold text-stone-900">{m.documents.archiveTitle}</h2>
+            <p className="text-xs text-stone-500">{m.documents.visibleForRole(m.roles[role])}</p>
           </div>
           <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-stone-700">
             <input
@@ -262,15 +258,17 @@ export function DocumentsArchiveView({ propertyId, role }: DocumentsArchiveViewP
               onChange={(e) => setIncludeExpired(e.target.checked)}
               className="h-4 w-4 rounded border-stone-300 text-stone-900"
             />
-            Mostra anche scaduti
+            {m.documents.showExpired}
           </label>
         </div>
 
-        {docsQuery.isPending && <p className="mt-4 text-sm text-stone-600">Caricamento archivio...</p>}
+        {docsQuery.isPending && (
+          <p className="mt-4 text-sm text-stone-600">{m.documents.loadingArchive}</p>
+        )}
 
         {docsQuery.isSuccess && docsQuery.data.length === 0 && (
           <p className="mt-4 rounded-xl bg-stone-50 p-6 text-center text-sm text-stone-600">
-            Nessun documento presente in archivio per questa struttura.
+            {m.documents.empty}
           </p>
         )}
 
@@ -279,18 +277,15 @@ export function DocumentsArchiveView({ propertyId, role }: DocumentsArchiveViewP
             {docsQuery.data.map((doc) => {
               const statusStyle = STATUS_BADGE[doc.status];
               return (
-                <li
-                  key={doc.id}
-                  className="flex flex-wrap items-center justify-between gap-4 py-4"
-                >
+                <li key={doc.id} className="flex flex-wrap items-center justify-between gap-4 py-4">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="font-medium text-stone-900">{doc.title}</p>
                       <span className="rounded-full bg-stone-100 px-2 py-0.5 text-xs text-stone-700">
-                        {CATEGORY_LABELS[doc.category]}
+                        {m.docCategories[doc.category]}
                       </span>
                       <span className="rounded-full bg-stone-100 px-2 py-0.5 text-xs text-stone-600">
-                        {formatRoleLabel(doc.min_role)}
+                        {m.roles[doc.min_role]}
                       </span>
                       <span
                         className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${statusStyle.className}`}
@@ -307,20 +302,20 @@ export function DocumentsArchiveView({ propertyId, role }: DocumentsArchiveViewP
                         {doc.status === "failed" && (
                           <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
                         )}
-                        {statusStyle.label}
+                        {statusStyle.label(m)}
                       </span>
                       {doc.is_expired && (
                         <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-900">
                           <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                          Scaduto ({doc.valid_to})
+                          {m.documents.expired(doc.valid_to ?? "")}
                         </span>
                       )}
                     </div>
                     <p className="mt-1 text-xs text-stone-500">
                       {doc.filename}
-                      {doc.page_count > 0 ? ` · ${doc.page_count} pagine` : ""}
-                      {doc.partner_name ? ` · Partner: ${doc.partner_name}` : ""}
-                      {doc.valid_to && !doc.is_expired ? ` · Valido fino al ${doc.valid_to}` : ""}
+                      {doc.page_count > 0 ? m.documents.pages(doc.page_count) : ""}
+                      {doc.partner_name ? m.documents.partnerInfo(doc.partner_name) : ""}
+                      {doc.valid_to && !doc.is_expired ? m.documents.validUntil(doc.valid_to) : ""}
                     </p>
                   </div>
 
@@ -332,7 +327,7 @@ export function DocumentsArchiveView({ propertyId, role }: DocumentsArchiveViewP
                       className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs font-medium text-stone-900 hover:bg-stone-100"
                     >
                       <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                      Apri
+                      {m.documents.open}
                     </a>
                     {canManageDocs && (
                       <Button
@@ -342,7 +337,7 @@ export function DocumentsArchiveView({ propertyId, role }: DocumentsArchiveViewP
                         disabled={archiveMutation.isPending}
                       >
                         <Archive className="h-3.5 w-3.5" aria-hidden="true" />
-                        Archivia
+                        {m.documents.archive}
                       </Button>
                     )}
                   </div>

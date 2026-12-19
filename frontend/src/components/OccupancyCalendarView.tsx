@@ -2,10 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { CalendarDays, ChevronLeft, ChevronRight, Plus, Search } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
 
-import {
-  NewReservationModal,
-  ReservationFolioModal,
-} from "@/components/ReservationFolioModal";
+import { NewReservationModal, ReservationFolioModal } from "@/components/ReservationFolioModal";
 import { Button } from "@/components/ui/button";
 import {
   formatEuro,
@@ -16,6 +13,7 @@ import {
   type ReservationStatus,
   type RoomCategory,
 } from "@/lib/api/client";
+import { formatDate, intlLocale, useI18n } from "@/i18n";
 
 const PILL_STYLES: Record<ReservationStatus, string> = {
   confirmed: "bg-sky-100 text-sky-950 border-sky-300 hover:bg-sky-200",
@@ -33,19 +31,14 @@ const SOURCE_SHORT: Record<ReservationSource, string> = {
   mice: "MICE",
 };
 
-const HK_SHORT: Record<HousekeepingStatus, { label: string; dotClass: string }> = {
-  clean: { label: "Pulita", dotClass: "bg-emerald-500" },
-  inspecting: { label: "In ctrl", dotClass: "bg-sky-500" },
-  dirty: { label: "Sporca", dotClass: "bg-red-500" },
-  out_of_order: { label: "OOO", dotClass: "bg-stone-500" },
+const HK_DOT: Record<HousekeepingStatus, string> = {
+  clean: "bg-emerald-500",
+  inspecting: "bg-sky-500",
+  dirty: "bg-red-500",
+  out_of_order: "bg-stone-500",
 };
 
-const CATEGORY_LABELS: Record<RoomCategory, string> = {
-  standard: "Standard",
-  superior: "Superior",
-  deluxe: "Deluxe",
-  suite: "Suite",
-};
+const ROOM_CATEGORIES: RoomCategory[] = ["standard", "superior", "deluxe", "suite"];
 
 type HousekeepingFilter = "all" | "ready" | "dirty" | "ooo";
 
@@ -62,7 +55,12 @@ function isWeekendIso(iso: string): boolean {
 
 function formatDayShort(iso: string): string {
   const dt = new Date(`${iso}T00:00:00Z`);
-  return dt.toLocaleDateString("it-IT", { weekday: "short", day: "2-digit", month: "2-digit" });
+  return dt.toLocaleDateString(intlLocale(), {
+    weekday: "short",
+    day: "2-digit",
+    month: "2-digit",
+    timeZone: "UTC",
+  });
 }
 
 interface OccupancyCalendarViewProps {
@@ -70,6 +68,7 @@ interface OccupancyCalendarViewProps {
 }
 
 export function OccupancyCalendarView({ propertyId }: OccupancyCalendarViewProps) {
+  const { m } = useI18n();
   const todayIso = new Date().toISOString().slice(0, 10);
   const [startDate, setStartDate] = useState<string>(todayIso);
   const [rangeDays, setRangeDays] = useState<7 | 14 | 21>(14);
@@ -129,12 +128,9 @@ export function OccupancyCalendarView({ propertyId }: OccupancyCalendarViewProps
             <CalendarDays className="h-5 w-5 text-slate-700" aria-hidden="true" />
             <div>
               <h2 className="text-lg font-semibold text-stone-900">
-                Calendario Occupazione (Room Diary {rangeDays} giorni)
+                {m.calendar.title(rangeDays)}
               </h2>
-              <p className="text-xs text-stone-500">
-                Barre soggiorno continue: clicca una barra per aprire Scheda/Folio, o una cella
-                vuota per inserire una nuova prenotazione.
-              </p>
+              <p className="text-xs text-stone-500">{m.calendar.intro}</p>
             </div>
           </div>
 
@@ -151,7 +147,7 @@ export function OccupancyCalendarView({ propertyId }: OccupancyCalendarViewProps
                       : "rounded-md px-2.5 py-1 text-xs font-medium text-stone-600 hover:text-stone-900"
                   }
                 >
-                  {daysOpt} gg
+                  {m.calendar.days(daysOpt)}
                 </button>
               ))}
             </div>
@@ -159,26 +155,27 @@ export function OccupancyCalendarView({ propertyId }: OccupancyCalendarViewProps
             <Button
               variant="outline"
               size="sm"
-              aria-label="Settimana precedente"
+              aria-label={m.calendar.prevWeek}
               onClick={() => setStartDate((d) => addDaysIso(d, -7))}
             >
-              <ChevronLeft className="h-4 w-4" aria-hidden="true" />7 gg
+              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+              {m.calendar.days(7)}
             </Button>
             <Button variant="outline" size="sm" onClick={() => setStartDate(todayIso)}>
-              Oggi
+              {m.calendar.today}
             </Button>
             <Button
               variant="outline"
               size="sm"
-              aria-label="Settimana successiva"
+              aria-label={m.calendar.nextWeek}
               onClick={() => setStartDate((d) => addDaysIso(d, 7))}
             >
-              7 gg
+              {m.calendar.days(7)}
               <ChevronRight className="h-4 w-4" aria-hidden="true" />
             </Button>
             <Button size="sm" onClick={() => setNewBookingDefaults({ checkIn: startDate })}>
               <Plus className="h-4 w-4" aria-hidden="true" />
-              Nuova
+              {m.calendar.newBooking}
             </Button>
           </div>
         </div>
@@ -193,60 +190,58 @@ export function OccupancyCalendarView({ propertyId }: OccupancyCalendarViewProps
               />
               <input
                 type="search"
-                aria-label="Filtra room diary"
+                aria-label={m.calendar.filterLabel}
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cerca camera o ospite..."
+                placeholder={m.calendar.filterPlaceholder}
                 className="w-48 rounded-lg border border-stone-300 bg-white py-1.5 pl-8 pr-2.5 text-xs text-stone-900 placeholder:text-stone-400 focus:border-slate-900 focus:outline-none"
               />
             </div>
 
             <select
-              aria-label="Filtra per categoria camera"
+              aria-label={m.calendar.categoryLabel}
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value as RoomCategory | "all")}
               className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-800"
             >
-              <option value="all">Tutte le categorie</option>
-              {(Object.entries(CATEGORY_LABELS) as Array<[RoomCategory, string]>).map(([k, v]) => (
+              <option value="all">{m.calendar.allCategories}</option>
+              {ROOM_CATEGORIES.map((k) => (
                 <option key={k} value={k}>
-                  {v}
+                  {m.roomCategories[k]}
                 </option>
               ))}
             </select>
 
             <select
-              aria-label="Filtra per housekeeping"
+              aria-label={m.calendar.hkLabel}
               value={hkFilter}
               onChange={(e) => setHkFilter(e.target.value as HousekeepingFilter)}
               className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs text-stone-800"
             >
-              <option value="all">Tutto Housekeeping</option>
-              <option value="ready">Pulite / Ispezionate</option>
-              <option value="dirty">Da riassettare (Sporche)</option>
-              <option value="ooo">Fuori servizio (OOO)</option>
+              <option value="all">{m.calendar.hkAll}</option>
+              <option value="ready">{m.calendar.hkReady}</option>
+              <option value="dirty">{m.calendar.hkDirty}</option>
+              <option value="ooo">{m.calendar.hkOoo}</option>
             </select>
           </div>
 
           <div className="flex flex-wrap items-center gap-3 text-xs text-stone-600">
             <span className="inline-flex items-center gap-1.5">
               <span className="h-3 w-3 rounded border border-emerald-300 bg-emerald-100" />
-              In-House
+              {m.calendar.legendInHouse}
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="h-3 w-3 rounded border border-sky-300 bg-sky-100" />
-              Confermata
+              {m.calendar.legendConfirmed}
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="h-3 w-3 rounded border border-stone-300 bg-stone-200" />
-              Partita
+              {m.calendar.legendDeparted}
             </span>
           </div>
         </div>
 
-        {calQuery.isPending && (
-          <p className="mt-4 text-sm text-stone-600">Caricamento calendario camere...</p>
-        )}
+        {calQuery.isPending && <p className="mt-4 text-sm text-stone-600">{m.calendar.loading}</p>}
 
         {cal && (
           <div className="mt-4 overflow-x-auto rounded-xl border border-stone-200">
@@ -254,7 +249,7 @@ export function OccupancyCalendarView({ propertyId }: OccupancyCalendarViewProps
               <thead>
                 <tr className="border-b border-stone-200 bg-stone-50">
                   <th className="sticky left-0 z-10 min-w-[168px] border-r border-stone-200 bg-stone-50 px-3 py-2.5 font-semibold text-stone-800">
-                    Camera / HK
+                    {m.calendar.colRoom}
                   </th>
                   {cal.daily_occupancy.map((day) => {
                     const isToday = day.stay_date === todayIso;
@@ -295,12 +290,12 @@ export function OccupancyCalendarView({ propertyId }: OccupancyCalendarViewProps
                       colSpan={cal.daily_occupancy.length + 1}
                       className="px-4 py-6 text-center text-sm text-stone-500"
                     >
-                      Nessuna camera corrispondente ai filtri del Room Diary.
+                      {m.calendar.empty}
                     </td>
                   </tr>
                 ) : (
                   filteredRooms.map((room) => {
-                    const hk = HK_SHORT[room.housekeeping_status];
+                    const hkDot = HK_DOT[room.housekeeping_status];
                     const daysList = cal.daily_occupancy;
                     const cells: ReactNode[] = [];
 
@@ -320,12 +315,12 @@ export function OccupancyCalendarView({ propertyId }: OccupancyCalendarViewProps
                           >
                             {room.housekeeping_status === "out_of_order" ? (
                               <span className="block rounded bg-red-50 py-1 text-[10px] font-medium text-red-700">
-                                OOO
+                                {m.calendar.ooo}
                               </span>
                             ) : (
                               <button
                                 type="button"
-                                aria-label={`Prenota camera ${room.number} dal ${day.stay_date}`}
+                                aria-label={m.calendar.book(room.number, formatDate(day.stay_date))}
                                 onClick={() =>
                                   setNewBookingDefaults({
                                     roomNumber: room.number,
@@ -372,7 +367,13 @@ export function OccupancyCalendarView({ propertyId }: OccupancyCalendarViewProps
                           <button
                             type="button"
                             onClick={() => setSelectedReservationId(res.id)}
-                            title={`${res.guest_name} (${res.check_in} → ${res.check_out}) · €${res.nightly_rate}/n · Saldo ${formatEuro(res.balance_due)}`}
+                            title={m.calendar.barTitle(
+                              res.guest_name,
+                              formatDate(res.check_in),
+                              formatDate(res.check_out),
+                              formatEuro(res.nightly_rate),
+                              formatEuro(res.balance_due),
+                            )}
                             className={`flex h-8 w-full items-center justify-between gap-1.5 overflow-hidden rounded border px-2 text-left text-[11px] font-medium transition-colors ${PILL_STYLES[res.status]}`}
                           >
                             <span className="truncate">
@@ -398,14 +399,15 @@ export function OccupancyCalendarView({ propertyId }: OccupancyCalendarViewProps
                             </span>
                             <span className="inline-flex items-center gap-1 text-[10px] font-medium text-stone-600">
                               <span
-                                className={`h-2 w-2 rounded-full ${hk.dotClass}`}
+                                className={`h-2 w-2 rounded-full ${hkDot}`}
                                 aria-hidden="true"
                               />
-                              {hk.label}
+                              {m.hkShort[room.housekeeping_status]}
                             </span>
                           </div>
                           <p className="text-[10px] text-stone-500">
-                            {CATEGORY_LABELS[room.category]} · {formatEuro(room.base_rate)}/n
+                            {m.roomCategories[room.category]} ·{" "}
+                            {m.calendar.perNight(formatEuro(room.base_rate))}
                           </p>
                         </td>
                         {cells}

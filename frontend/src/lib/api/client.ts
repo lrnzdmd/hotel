@@ -1,4 +1,5 @@
 import type { components } from "@/lib/api/schema";
+import { intlLocale } from "@/i18n/core";
 
 export type HealthResponse = components["schemas"]["HealthResponse"];
 export type AuthMeResponse = components["schemas"]["AuthMeResponse"];
@@ -62,7 +63,7 @@ export type DocumentScanResponse = components["schemas"]["DocumentScanResponse"]
 export function formatEuro(value: string | number): string {
   const num = typeof value === "string" ? Number(value) : value;
   if (Number.isNaN(num)) return "€ 0,00";
-  return new Intl.NumberFormat("it-IT", {
+  return new Intl.NumberFormat(intlLocale(), {
     style: "currency",
     currency: "EUR",
   }).format(num);

@@ -1,17 +1,9 @@
 import { Building2, CalendarClock, LogOut } from "lucide-react";
 import type { ReactNode } from "react";
 
-import type { Role, UserMembership } from "@/lib/api/client";
-
-const ROLE_LABELS: Record<Role, string> = {
-  front_desk: "Front Desk",
-  back_office: "Back Office",
-  manager: "Direzione",
-};
-
-export function formatRoleLabel(role: Role): string {
-  return ROLE_LABELS[role];
-}
+import { LanguageSelect } from "@/components/LanguageSelect";
+import { intlLocale, useI18n } from "@/i18n";
+import type { UserMembership } from "@/lib/api/client";
 
 interface PropertyHeaderProps {
   userName: string;
@@ -32,10 +24,11 @@ export function PropertyHeader({
   isLoggingOut,
   quickSearchSlot,
 }: PropertyHeaderProps) {
+  const { m: t } = useI18n();
   const activeMembership =
     memberships.find((m) => m.property.id === selectedPropertyId) ?? memberships[0] ?? null;
 
-  const todayDisplay = new Date().toLocaleDateString("it-IT", {
+  const todayDisplay = new Date().toLocaleDateString(intlLocale(), {
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
@@ -53,25 +46,25 @@ export function PropertyHeader({
               <p className="text-sm font-semibold leading-tight tracking-tight text-white">
                 Hotel Copilot
               </p>
-              <p className="text-[11px] text-slate-400">PMS &amp; Operations Hub</p>
+              <p className="text-[11px] text-slate-400">{t.header.subtitle}</p>
             </div>
           </div>
 
           {memberships.length > 0 && activeMembership && (
             <div className="flex items-center gap-2 pl-1">
               <label htmlFor="property-selector" className="sr-only">
-                Struttura:
+                {t.header.property}
               </label>
               <select
                 id="property-selector"
-                aria-label="Seleziona struttura"
+                aria-label={t.header.selectProperty}
                 value={activeMembership.property.id}
                 onChange={(e) => onSelectProperty(e.target.value)}
                 className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-100 focus:border-amber-400 focus:outline-none focus:ring-2 focus:ring-amber-400/20"
               >
                 {memberships.map((m) => (
                   <option key={m.property.id} value={m.property.id}>
-                    {m.property.name} ({formatRoleLabel(m.role)})
+                    {m.property.name} ({t.roles[m.role]})
                   </option>
                 ))}
               </select>
@@ -79,15 +72,18 @@ export function PropertyHeader({
           )}
         </div>
 
-        {quickSearchSlot && <div className="w-full sm:w-auto sm:flex-1 sm:max-w-md">{quickSearchSlot}</div>}
+        {quickSearchSlot && (
+          <div className="w-full sm:w-auto sm:flex-1 sm:max-w-md">{quickSearchSlot}</div>
+        )}
 
         <div className="flex items-center gap-3">
+          <LanguageSelect />
           <span
             className="hidden items-center gap-1.5 rounded-md border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] font-medium text-slate-300 md:inline-flex"
-            title="Data operativa (Business Date)"
+            title={t.header.businessDateTitle}
           >
             <CalendarClock className="h-3.5 w-3.5 text-amber-400" aria-hidden="true" />
-            Business Date: {todayDisplay}
+            {t.header.businessDate(todayDisplay)}
           </span>
 
           <div className="hidden h-5 w-px bg-slate-700 sm:block" aria-hidden="true" />
@@ -97,7 +93,7 @@ export function PropertyHeader({
               <p className="text-xs font-medium text-white">{userName}</p>
               {activeMembership && (
                 <p className="text-[11px] text-slate-400">
-                  {formatRoleLabel(activeMembership.role)} · {activeMembership.department}
+                  {t.roles[activeMembership.role]} · {activeMembership.department}
                 </p>
               )}
             </div>
@@ -108,7 +104,7 @@ export function PropertyHeader({
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-100 transition-colors hover:bg-slate-700 disabled:opacity-50"
             >
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
-              Esci
+              {t.header.logout}
             </button>
           </div>
         </div>

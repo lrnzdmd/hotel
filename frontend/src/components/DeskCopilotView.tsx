@@ -21,6 +21,7 @@ import {
   type Role,
   streamChat,
 } from "@/lib/api/client";
+import { useI18n } from "@/i18n";
 
 interface ChatTurnItem {
   id: string;
@@ -32,38 +33,13 @@ interface ChatTurnItem {
   latencyMs?: number;
 }
 
-const TOOL_LABELS: Record<string, string> = {
-  search_hotel_docs: "Cerco nei documenti...",
-  get_room_and_reservation: "Consulto camera e prenotazione PMS...",
-  find_available_rooms: "Verifico camere libere e pulite...",
-  propose_room_move: "Preparo scheda cambio camera...",
-  propose_service_ticket: "Preparo segnalazione reparto...",
-};
-
-const QUICK_PROMPTS: Record<Role, string[]> = {
-  front_desk: [
-    "Sposta Mario Rossi dalla 203 in una camera pulita stessa categoria",
-    "Procedura Night Audit chiusura POS",
-    "Esenzioni tassa di soggiorno",
-  ],
-  back_office: [
-    "Penali cancellazione e release date Alpitour 2026",
-    "Tariffe corporate Acme Corp 2026",
-    "Sposta Mario Rossi dalla 203 in una camera pulita stessa categoria",
-  ],
-  manager: [
-    "Sposta Mario Rossi dalla 203 in una camera pulita stessa categoria",
-    "Penali cancellazione e release date Alpitour 2026",
-    "Sconto accordo fornitore lavanderia LindoTech",
-  ],
-};
-
 interface DeskCopilotViewProps {
   propertyId: string;
   role: Role;
 }
 
 export function DeskCopilotView({ propertyId, role }: DeskCopilotViewProps) {
+  const { m: t } = useI18n();
   const [mode, setMode] = useState<ChatMode>("assistant");
   const [includeExpired, setIncludeExpired] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -133,7 +109,7 @@ export function DeskCopilotView({ propertyId, role }: DeskCopilotViewProps) {
           if (evt.event === "session") {
             setSessionId(evt.data.session_id);
           } else if (evt.event === "tool_start") {
-            setActiveTool(TOOL_LABELS[evt.data.tool_name] ?? "Consulto il sistema...");
+            setActiveTool(t.copilot.tools[evt.data.tool_name] ?? t.copilot.toolFallback);
           } else if (evt.event === "tool_result") {
             setActiveTool(null);
           } else if (evt.event === "token") {
@@ -179,11 +155,7 @@ export function DeskCopilotView({ propertyId, role }: DeskCopilotViewProps) {
       if ((err as { name?: string }).name === "AbortError") {
         return;
       }
-      setErrorMsg(
-        err instanceof ApiError
-          ? err.detail
-          : "Assistente AI locale momentaneamente non raggiungibile.",
-      );
+      setErrorMsg(err instanceof ApiError ? err.detail : t.copilot.unreachable);
     } finally {
       setIsStreaming(false);
       setActiveTool(null);
@@ -209,10 +181,10 @@ export function DeskCopilotView({ propertyId, role }: DeskCopilotViewProps) {
   }
 
   const modeOptions: Array<{ value: ChatMode; label: string; icon: typeof Sparkles }> = [
-    { value: "assistant", label: "Assistente + PMS", icon: Sparkles },
-    { value: "sop", label: "SOP Turno", icon: BookOpen },
+    { value: "assistant", label: t.copilot.modeAssistant, icon: Sparkles },
+    { value: "sop", label: t.copilot.modeSop, icon: BookOpen },
     ...(role !== "front_desk"
-      ? [{ value: "contracts" as const, label: "Contratti B2B", icon: FileCheck2 }]
+      ? [{ value: "contracts" as const, label: t.copilot.modeContracts, icon: FileCheck2 }]
       : []),
   ];
 
@@ -223,14 +195,12 @@ export function DeskCopilotView({ propertyId, role }: DeskCopilotViewProps) {
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 px-5 py-4">
           <div>
             <h2 className="text-lg font-semibold text-stone-900">Desk Copilot</h2>
-            <p className="text-xs text-stone-500">
-              Procedure SOP, contratti e azioni guidate sul PMS con conferma a 1 click
-            </p>
+            <p className="text-xs text-stone-500">{t.copilot.subtitle}</p>
           </div>
           {messages.length > 0 && (
             <Button variant="outline" size="sm" onClick={resetConversation}>
               <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />
-              Nuova chat
+              {t.copilot.newChat}
             </Button>
           )}
         </div>
@@ -265,7 +235,7 @@ export function DeskCopilotView({ propertyId, role }: DeskCopilotViewProps) {
                 onChange={(e) => setIncludeExpired(e.target.checked)}
                 className="h-4 w-4 rounded border-stone-300"
               />
-              Includi scaduti
+              {t.copilot.includeExpired}
             </label>
           )}
         </div>
@@ -274,11 +244,9 @@ export function DeskCopilotView({ propertyId, role }: DeskCopilotViewProps) {
         <div className="flex-1 space-y-4 overflow-y-auto px-5 py-5" style={{ minHeight: "340px" }}>
           {messages.length === 0 ? (
             <div className="space-y-4 py-4">
-              <p className="text-sm text-stone-600">
-                Chiedi qualsiasi procedura di reparto o operazione sul PMS in linguaggio naturale:
-              </p>
+              <p className="text-sm text-stone-600">{t.copilot.intro}</p>
               <div className="flex flex-wrap gap-2">
-                {QUICK_PROMPTS[role].map((prompt) => (
+                {t.copilot.quickPrompts[role].map((prompt) => (
                   <button
                     key={prompt}
                     type="button"
@@ -292,10 +260,7 @@ export function DeskCopilotView({ propertyId, role }: DeskCopilotViewProps) {
             </div>
           ) : (
             messages.map((msg) => (
-              <div
-                key={msg.id}
-                className={msg.role === "user" ? "flex justify-end" : "space-y-3"}
-              >
+              <div key={msg.id} className={msg.role === "user" ? "flex justify-end" : "space-y-3"}>
                 {msg.role === "user" ? (
                   <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-stone-900 px-4 py-2.5 text-sm text-stone-50">
                     {msg.content}
@@ -310,7 +275,7 @@ export function DeskCopilotView({ propertyId, role }: DeskCopilotViewProps) {
                       isStreaming && (
                         <p className="flex items-center gap-2 text-xs text-stone-500">
                           <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                          {activeTool ?? "Elaborazione risposta locale..."}
+                          {activeTool ?? t.copilot.thinking}
                         </p>
                       )
                     )}
@@ -318,17 +283,14 @@ export function DeskCopilotView({ propertyId, role }: DeskCopilotViewProps) {
                     {msg.unanswered && (
                       <div className="flex items-center gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
                         <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                        <span>
-                          Nessuna fonte attiva trovata — segnalato per aggiornamento SOP.
-                        </span>
+                        <span>{t.copilot.noSource}</span>
                       </div>
                     )}
 
                     {msg.citations.length > 0 && (
                       <div className="flex flex-wrap items-center gap-1.5 pt-1">
                         {msg.citations.map((cit) => {
-                          const selected =
-                            activeCitation?.chunk_id === cit.chunk_id;
+                          const selected = activeCitation?.chunk_id === cit.chunk_id;
                           return (
                             <button
                               key={cit.chunk_id}
@@ -340,7 +302,7 @@ export function DeskCopilotView({ propertyId, role }: DeskCopilotViewProps) {
                                   : "inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 text-xs font-medium text-stone-800 hover:bg-amber-50"
                               }
                             >
-                              [{cit.filename} · p. {cit.page_number}]
+                              [{cit.filename} · {t.search.page(cit.page_number)}]
                             </button>
                           );
                         })}
@@ -393,16 +355,16 @@ export function DeskCopilotView({ propertyId, role }: DeskCopilotViewProps) {
         >
           <input
             type="text"
-            aria-label="Chiedi a Desk Copilot"
+            aria-label={t.copilot.inputLabel}
             value={input}
             onChange={(e) => setInput(e.target.value)}
-            placeholder="Scrivi qui una domanda o un'operazione (es. sposta la 203)..."
+            placeholder={t.copilot.placeholder}
             disabled={isStreaming}
             className="flex-1 rounded-xl border border-stone-300 bg-white px-4 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-stone-900 focus:outline-none focus:ring-2 focus:ring-stone-900/15"
           />
           <Button type="submit" disabled={isStreaming || input.trim().length < 2}>
             <Send className="h-4 w-4" aria-hidden="true" />
-            Invia
+            {t.copilot.send}
           </Button>
         </form>
       </section>

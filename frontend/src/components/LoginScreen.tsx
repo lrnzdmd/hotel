@@ -1,7 +1,9 @@
 import { Building2, LockKeyhole, ShieldCheck } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
+import { LanguageSelect } from "@/components/LanguageSelect";
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/i18n";
 import { ApiError, type AuthMeResponse, login } from "@/lib/api/client";
 
 interface LoginScreenProps {
@@ -9,6 +11,7 @@ interface LoginScreenProps {
 }
 
 export function LoginScreen({ onSuccess }: LoginScreenProps) {
+  const { m } = useI18n();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -25,16 +28,14 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
     } catch (error) {
       if (error instanceof ApiError) {
         if (error.status === 429) {
-          setErrorMessage(
-            "Troppi tentativi di accesso ravvicinati. Attendi un minuto e riprova.",
-          );
+          setErrorMessage(m.login.tooManyAttempts);
         } else if (error.status === 401) {
-          setErrorMessage("Email o password non corretti. Controlla i dati e riprova.");
+          setErrorMessage(m.login.wrongCredentials);
         } else {
-          setErrorMessage("Impossibile completare l'accesso in questo momento.");
+          setErrorMessage(m.login.unavailable);
         }
       } else {
-        setErrorMessage("Server locale non raggiungibile. Contatta il responsabile di turno.");
+        setErrorMessage(m.login.offline);
       }
     } finally {
       setIsSubmitting(false);
@@ -43,23 +44,24 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
 
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center px-6 py-12">
+      <div className="mb-4 flex justify-end">
+        <LanguageSelect tone="light" />
+      </div>
       <div className="rounded-2xl border border-stone-200 bg-white p-8 shadow-sm">
         <div className="flex items-center gap-3">
           <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-stone-900 text-stone-50">
             <Building2 className="h-6 w-6" aria-hidden="true" />
           </div>
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-stone-900">
-              Hotel Copilot
-            </h1>
-            <p className="text-sm text-stone-600">Accesso personale struttura</p>
+            <h1 className="text-2xl font-semibold tracking-tight text-stone-900">Hotel Copilot</h1>
+            <p className="text-sm text-stone-600">{m.login.subtitle}</p>
           </div>
         </div>
 
         <form className="mt-8 space-y-5" onSubmit={(e) => void handleSubmit(e)}>
           <div>
             <label htmlFor="login-email" className="block text-sm font-medium text-stone-800">
-              Email aziendale
+              {m.login.email}
             </label>
             <input
               id="login-email"
@@ -69,14 +71,14 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="nome@hotel.it"
+              placeholder={m.login.emailPlaceholder}
               className="mt-1.5 block w-full rounded-lg border border-stone-300 bg-white px-3.5 py-2.5 text-base text-stone-900 placeholder:text-stone-400 focus:border-stone-900 focus:outline-none focus:ring-2 focus:ring-stone-900/15"
             />
           </div>
 
           <div>
             <label htmlFor="login-password" className="block text-sm font-medium text-stone-800">
-              Password
+              {m.login.password}
             </label>
             <input
               id="login-password"
@@ -86,7 +88,7 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="Inserisci la tua password"
+              placeholder={m.login.passwordPlaceholder}
               className="mt-1.5 block w-full rounded-lg border border-stone-300 bg-white px-3.5 py-2.5 text-base text-stone-900 placeholder:text-stone-400 focus:border-stone-900 focus:outline-none focus:ring-2 focus:ring-stone-900/15"
             />
           </div>
@@ -102,13 +104,13 @@ export function LoginScreen({ onSuccess }: LoginScreenProps) {
 
           <Button type="submit" size="lg" className="w-full" disabled={isSubmitting}>
             <LockKeyhole className="h-4 w-4" aria-hidden="true" />
-            {isSubmitting ? "Accesso in corso..." : "Accedi"}
+            {isSubmitting ? m.login.submitting : m.login.submit}
           </Button>
         </form>
 
         <div className="mt-6 flex items-center gap-2 rounded-lg bg-stone-50 px-3 py-2 text-xs text-stone-600">
           <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
-          <span>Sistema 100% locale: nessun dato della struttura esce verso il cloud.</span>
+          <span>{m.login.localOnly}</span>
         </div>
       </div>
     </main>

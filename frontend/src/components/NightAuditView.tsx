@@ -11,6 +11,7 @@ import {
   type NightAuditCloseResponse,
   type ReservationResponse,
 } from "@/lib/api/client";
+import { formatDate, formatDateTime, useI18n } from "@/i18n";
 
 interface NightAuditViewProps {
   propertyId: string;
@@ -23,21 +24,10 @@ function localIsoDate(d = new Date()): string {
   return `${d.getFullYear()}-${month}-${day}`;
 }
 
-function formatDay(iso: string): string {
-  const [y, m, d] = iso.split("-");
-  return `${d}/${m}/${y}`;
-}
+const formatDay = formatDate;
 
 function formatTime(iso: string): string {
-  const dt = new Date(iso);
-  return Number.isNaN(dt.getTime())
-    ? iso
-    : dt.toLocaleString("it-IT", {
-        day: "2-digit",
-        month: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit",
-      });
+  return Number.isNaN(new Date(iso).getTime()) ? iso : formatDateTime(iso);
 }
 
 interface GuestListProps {
@@ -88,6 +78,7 @@ function GuestList({ title, empty, guests, detail, tone, onOpenReservation }: Gu
 }
 
 export function NightAuditView({ propertyId, onOpenReservation }: NightAuditViewProps) {
+  const { m } = useI18n();
   const queryClient = useQueryClient();
   const today = localIsoDate();
   const [businessDate, setBusinessDate] = useState(today);
@@ -119,7 +110,7 @@ export function NightAuditView({ propertyId, onOpenReservation }: NightAuditView
     },
     onError: (err) => {
       setConfirming(false);
-      setCloseError(err instanceof ApiError ? err.detail : "Chiusura non riuscita, riprova.");
+      setCloseError(err instanceof ApiError ? err.detail : m.nightAudit.closeFailed);
     },
   });
 
@@ -136,10 +127,8 @@ export function NightAuditView({ propertyId, onOpenReservation }: NightAuditView
         <div className="flex items-center gap-2.5">
           <MoonStar className="h-5 w-5 text-stone-700" aria-hidden="true" />
           <div>
-            <h2 className="text-lg font-semibold text-stone-900">Chiusura Giornata</h2>
-            <p className="text-xs text-stone-500">
-              Controlla arrivi, partenze, cassa e storni, poi chiudi la giornata.
-            </p>
+            <h2 className="text-lg font-semibold text-stone-900">{m.nightAudit.title}</h2>
+            <p className="text-xs text-stone-500">{m.nightAudit.subtitle}</p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-3">
@@ -147,20 +136,20 @@ export function NightAuditView({ propertyId, onOpenReservation }: NightAuditView
             (audit.is_closed ? (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 text-xs font-semibold text-emerald-900">
                 <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                Chiusa
-                {audit.closed_by_name ? ` da ${audit.closed_by_name}` : ""}
+                {m.nightAudit.closed}
+                {audit.closed_by_name ? m.nightAudit.closedBy(audit.closed_by_name) : ""}
                 {audit.closed_at ? ` · ${formatTime(audit.closed_at)}` : ""}
               </span>
             ) : (
               <span className="rounded-full bg-sky-100 px-3 py-1 text-xs font-semibold text-sky-900">
-                Giornata aperta
+                {m.nightAudit.open}
               </span>
             ))}
           <label className="inline-flex items-center gap-2 text-xs font-medium text-stone-700">
-            Giorno:
+            {m.nightAudit.day}
             <input
               type="date"
-              aria-label="Giorno da controllare"
+              aria-label={m.nightAudit.dayLabel}
               value={businessDate}
               max={today}
               onChange={(e) => e.target.value && changeDate(e.target.value)}
@@ -170,9 +159,7 @@ export function NightAuditView({ propertyId, onOpenReservation }: NightAuditView
         </div>
       </div>
 
-      {auditQuery.isPending && (
-        <p className="text-sm text-stone-600">Preparazione del riepilogo della giornata...</p>
-      )}
+      {auditQuery.isPending && <p className="text-sm text-stone-600">{m.nightAudit.loading}</p>}
 
       {closeResult && (
         <div
@@ -181,13 +168,11 @@ export function NightAuditView({ propertyId, onOpenReservation }: NightAuditView
         >
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <div>
-            Giornata del {formatDay(closeResult.audit.business_date)} chiusa.
-            {closeResult.marked_no_show.length > 0 && (
-              <>
-                {" "}
-                Segnati no show: {closeResult.marked_no_show.map((r) => r.guest_name).join(", ")}.
-              </>
-            )}
+            {m.nightAudit.closedDone(formatDay(closeResult.audit.business_date))}
+            {closeResult.marked_no_show.length > 0 &&
+              m.nightAudit.noShowsMarked(
+                closeResult.marked_no_show.map((r) => r.guest_name).join(", "),
+              )}
           </div>
         </div>
       )}
@@ -207,62 +192,68 @@ export function NightAuditView({ propertyId, onOpenReservation }: NightAuditView
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
-              <p className="text-xs font-medium text-stone-500">Camere vendute stanotte</p>
+              <p className="text-xs font-medium text-stone-500">{m.nightAudit.roomsSold}</p>
               <p className="mt-1 text-2xl font-semibold text-stone-900">
                 {audit.occupied_rooms}/{audit.total_rooms}
               </p>
               <p className="mt-1 text-[11px] text-stone-500">
-                Occupazione {audit.occupancy_pct}% · {audit.in_house_count} in casa
+                {m.nightAudit.occupancyLine(audit.occupancy_pct, audit.in_house_count)}
               </p>
             </div>
             <div className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
-              <p className="text-xs font-medium text-stone-500">Arrivi</p>
+              <p className="text-xs font-medium text-stone-500">{m.nightAudit.arrivals}</p>
               <p className="mt-1 text-2xl font-semibold text-stone-900">
                 {audit.arrivals_checked_in}/{audit.arrivals_expected}
               </p>
-              <p className="mt-1 text-[11px] text-stone-500">arrivati su previsti</p>
+              <p className="mt-1 text-[11px] text-stone-500">{m.nightAudit.arrivedOfExpected}</p>
             </div>
             <div className="rounded-xl border border-stone-200 bg-white p-4 shadow-sm">
-              <p className="text-xs font-medium text-stone-500">Partenze</p>
+              <p className="text-xs font-medium text-stone-500">{m.nightAudit.departures}</p>
               <p className="mt-1 text-2xl font-semibold text-stone-900">
                 {audit.departures_checked_out}/{audit.departures_expected}
               </p>
-              <p className="mt-1 text-[11px] text-stone-500">partiti su previsti</p>
+              <p className="mt-1 text-[11px] text-stone-500">{m.nightAudit.departedOfExpected}</p>
             </div>
             <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 shadow-sm">
-              <p className="text-xs font-medium text-emerald-900">Incassi del giorno</p>
+              <p className="text-xs font-medium text-emerald-900">{m.nightAudit.payments}</p>
               <p className="mt-1 text-2xl font-semibold text-emerald-950">
                 {formatEuro(audit.total_payments)}
               </p>
               <p className="mt-1 text-[11px] text-emerald-800">
-                Addebiti {formatEuro(audit.total_charges)} · Storni{" "}
-                {formatEuro(audit.total_adjustments)}
+                {m.nightAudit.chargesLine(
+                  formatEuro(audit.total_charges),
+                  formatEuro(audit.total_adjustments),
+                )}
               </p>
             </div>
           </div>
 
           <div className="grid gap-4 lg:grid-cols-3">
             <GuestList
-              title="Arrivi non presentati"
-              empty="Tutti gli arrivi previsti sono stati registrati."
+              title={m.nightAudit.pendingArrivals}
+              empty={m.nightAudit.pendingArrivalsEmpty}
               guests={audit.pending_arrivals}
-              detail={(r) => `camera ${r.room_number ?? "-"} · arrivo ${formatDay(r.check_in)}`}
+              detail={(r) =>
+                m.nightAudit.arrivalDetail(r.room_number ?? "-", formatDay(r.check_in))
+              }
               tone="amber"
               onOpenReservation={onOpenReservation}
             />
             <GuestList
-              title="Ancora in casa dopo la partenza"
-              empty="Nessun ospite oltre la data di partenza."
+              title={m.nightAudit.overstays}
+              empty={m.nightAudit.overstaysEmpty}
               guests={audit.pending_departures}
-              detail={(r) => `camera ${r.room_number ?? "-"} · partenza ${formatDay(r.check_out)}`}
+              detail={(r) =>
+                m.nightAudit.departureDetail(r.room_number ?? "-", formatDay(r.check_out))
+              }
               tone="red"
               onOpenReservation={onOpenReservation}
             />
             <GuestList
-              title="Partiti con conto da saldare"
-              empty="Nessun conto aperto dopo la partenza."
+              title={m.nightAudit.unpaid}
+              empty={m.nightAudit.unpaidEmpty}
               guests={audit.unpaid_departures}
-              detail={(r) => `da pagare ${formatEuro(r.balance_due)}`}
+              detail={(r) => m.nightAudit.toPay(formatEuro(r.balance_due))}
               tone="red"
               onOpenReservation={onOpenReservation}
             />
@@ -272,21 +263,19 @@ export function NightAuditView({ propertyId, onOpenReservation }: NightAuditView
             <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
               <div className="flex items-center gap-2">
                 <Wallet className="h-5 w-5 text-stone-700" aria-hidden="true" />
-                <h3 className="text-sm font-semibold text-stone-900">
-                  Quadratura cassa e POS (incassi del giorno)
-                </h3>
+                <h3 className="text-sm font-semibold text-stone-900">{m.nightAudit.cashTitle}</h3>
               </div>
               {audit.payments_by_method.length === 0 ? (
-                <p className="mt-3 text-xs text-stone-500">Nessun incasso registrato.</p>
+                <p className="mt-3 text-xs text-stone-500">{m.nightAudit.noPayments}</p>
               ) : (
                 <table className="mt-3 w-full text-left text-sm">
                   <tbody className="divide-y divide-stone-100">
                     {audit.payments_by_method.map((p) => (
                       <tr key={p.key}>
                         <td className="py-2 text-stone-800">
-                          {p.label}{" "}
+                          {(m.paymentMethods as Record<string, string>)[p.key] ?? p.label}{" "}
                           <span className="text-xs text-stone-400">
-                            ({p.transaction_count} mov.)
+                            {m.revenue.movements(p.transaction_count)}
                           </span>
                         </td>
                         <td className="py-2 text-right font-semibold tabular-nums text-stone-900">
@@ -295,7 +284,7 @@ export function NightAuditView({ propertyId, onOpenReservation }: NightAuditView
                       </tr>
                     ))}
                     <tr>
-                      <td className="pt-2 font-semibold text-stone-900">Totale</td>
+                      <td className="pt-2 font-semibold text-stone-900">{m.nightAudit.total}</td>
                       <td className="pt-2 text-right font-semibold tabular-nums text-emerald-800">
                         {formatEuro(audit.total_payments)}
                       </td>
@@ -305,15 +294,17 @@ export function NightAuditView({ propertyId, onOpenReservation }: NightAuditView
               )}
             </div>
             <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-sm">
-              <h3 className="text-sm font-semibold text-stone-900">Addebiti del giorno per voce</h3>
+              <h3 className="text-sm font-semibold text-stone-900">{m.nightAudit.chargesTitle}</h3>
               {audit.charges_by_category.length === 0 ? (
-                <p className="mt-3 text-xs text-stone-500">Nessun addebito registrato.</p>
+                <p className="mt-3 text-xs text-stone-500">{m.nightAudit.noCharges}</p>
               ) : (
                 <table className="mt-3 w-full text-left text-sm">
                   <tbody className="divide-y divide-stone-100">
                     {audit.charges_by_category.map((c) => (
                       <tr key={c.key}>
-                        <td className="py-2 text-stone-800">{c.label}</td>
+                        <td className="py-2 text-stone-800">
+                          {(m.charges as Record<string, string>)[c.key] ?? c.label}
+                        </td>
                         <td className="py-2 text-right font-semibold tabular-nums text-stone-900">
                           {formatEuro(c.total_amount)}
                         </td>
@@ -329,22 +320,22 @@ export function NightAuditView({ propertyId, onOpenReservation }: NightAuditView
             <div className="flex items-center gap-2">
               <Undo2 className="h-5 w-5 text-stone-700" aria-hidden="true" />
               <h3 className="text-sm font-semibold text-stone-900">
-                Storni e sconti del giorno ({audit.adjustments.length})
+                {m.nightAudit.adjustmentsTitle(audit.adjustments.length)}
               </h3>
             </div>
             {audit.adjustments.length === 0 ? (
-              <p className="mt-3 text-xs text-stone-500">Nessuno storno o sconto oggi.</p>
+              <p className="mt-3 text-xs text-stone-500">{m.nightAudit.noAdjustments}</p>
             ) : (
               <div className="mt-3 overflow-x-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="text-[11px] uppercase tracking-wider text-stone-500">
                     <tr>
-                      <th className="py-1.5 font-semibold">Ora</th>
-                      <th className="py-1.5 font-semibold">Ospite</th>
-                      <th className="py-1.5 font-semibold">Cosa</th>
-                      <th className="py-1.5 font-semibold">Motivo</th>
-                      <th className="py-1.5 font-semibold">Da</th>
-                      <th className="py-1.5 text-right font-semibold">Importo</th>
+                      <th className="py-1.5 font-semibold">{m.nightAudit.colTime}</th>
+                      <th className="py-1.5 font-semibold">{m.nightAudit.colGuest}</th>
+                      <th className="py-1.5 font-semibold">{m.nightAudit.colWhat}</th>
+                      <th className="py-1.5 font-semibold">{m.nightAudit.colReason}</th>
+                      <th className="py-1.5 font-semibold">{m.nightAudit.colBy}</th>
+                      <th className="py-1.5 text-right font-semibold">{m.nightAudit.colAmount}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-stone-100">
@@ -374,13 +365,13 @@ export function NightAuditView({ propertyId, onOpenReservation }: NightAuditView
           {audit.is_closed ? (
             audit.close_notes && (
               <p className="rounded-xl border border-stone-200 bg-stone-50 px-4 py-3 text-sm text-stone-700">
-                Note di chiusura: {audit.close_notes}
+                {m.nightAudit.closeNotes(audit.close_notes)}
               </p>
             )
           ) : (
             <div className="space-y-4 rounded-2xl border-2 border-slate-900 bg-white p-5 shadow-sm">
               <h3 className="text-base font-semibold text-stone-900">
-                Chiudi la giornata del {formatDay(audit.business_date)}
+                {m.nightAudit.closeTitle(formatDay(audit.business_date))}
               </h3>
               {audit.pending_arrivals.length > 0 && (
                 <label className="flex items-start gap-2.5 text-sm text-stone-800">
@@ -391,7 +382,7 @@ export function NightAuditView({ propertyId, onOpenReservation }: NightAuditView
                     className="mt-0.5 h-4 w-4"
                   />
                   <span>
-                    Segna <strong>no show</strong> gli arrivi non presentati:{" "}
+                    {m.nightAudit.markNoShows}{" "}
                     {audit.pending_arrivals.map((r) => r.guest_name).join(", ")}
                   </span>
                 </label>
@@ -401,7 +392,7 @@ export function NightAuditView({ propertyId, onOpenReservation }: NightAuditView
                   htmlFor="night-audit-notes"
                   className="block text-xs font-medium text-stone-700"
                 >
-                  Note per il turno successivo (facoltative)
+                  {m.nightAudit.notes}
                 </label>
                 <textarea
                   id="night-audit-notes"
@@ -409,7 +400,7 @@ export function NightAuditView({ propertyId, onOpenReservation }: NightAuditView
                   onChange={(e) => setNotes(e.target.value)}
                   rows={2}
                   maxLength={2000}
-                  placeholder="Es. cassa quadrata, POS chiuso alle 01:30"
+                  placeholder={m.nightAudit.notesPlaceholder}
                   className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
                 />
               </div>
@@ -421,23 +412,23 @@ export function NightAuditView({ propertyId, onOpenReservation }: NightAuditView
               {confirming ? (
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="text-sm font-medium text-stone-900">
-                    Confermi la chiusura? Non si può annullare.
+                    {m.nightAudit.confirmQuestion}
                   </span>
                   <Button
                     size="lg"
                     onClick={() => closeMutation.mutate()}
                     disabled={closeMutation.isPending}
                   >
-                    Sì, chiudi la giornata
+                    {m.nightAudit.confirmYes}
                   </Button>
                   <Button size="lg" variant="outline" onClick={() => setConfirming(false)}>
-                    Annulla
+                    {m.common.cancel}
                   </Button>
                 </div>
               ) : (
                 <Button size="lg" onClick={() => setConfirming(true)}>
                   <Lock className="mr-1.5 h-4 w-4" aria-hidden="true" />
-                  Chiudi giornata
+                  {m.nightAudit.close}
                 </Button>
               )}
             </div>

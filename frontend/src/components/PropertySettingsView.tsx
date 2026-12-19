@@ -3,6 +3,7 @@ import { CheckCircle2, Info, Settings } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
+import { useI18n } from "@/i18n";
 import { ApiError, getCityTaxSettings, updateCityTaxSettings } from "@/lib/api/client";
 
 interface PropertySettingsViewProps {
@@ -10,6 +11,7 @@ interface PropertySettingsViewProps {
 }
 
 export function PropertySettingsView({ propertyId }: PropertySettingsViewProps) {
+  const { m } = useI18n();
   const queryClient = useQueryClient();
   const settingsQuery = useQuery({
     queryKey: ["settings", "city-tax", propertyId],
@@ -48,7 +50,7 @@ export function PropertySettingsView({ propertyId }: PropertySettingsViewProps) 
     },
     onError: (err) => {
       setSaved(false);
-      setError(err instanceof ApiError ? err.detail : "Salvataggio non riuscito.");
+      setError(err instanceof ApiError ? err.detail : m.settings.saveFailed);
     },
   });
 
@@ -62,40 +64,38 @@ export function PropertySettingsView({ propertyId }: PropertySettingsViewProps) 
       <div className="flex items-center gap-2.5 rounded-2xl border border-stone-200 bg-white px-6 py-4 shadow-sm">
         <Settings className="h-5 w-5 text-stone-700" aria-hidden="true" />
         <div>
-          <h2 className="text-lg font-semibold text-stone-900">Impostazioni Struttura</h2>
-          <p className="text-xs text-stone-500">Regole della struttura usate da conti e Copilot.</p>
+          <h2 className="text-lg font-semibold text-stone-900">{m.settings.title}</h2>
+          <p className="text-xs text-stone-500">{m.settings.subtitle}</p>
         </div>
       </div>
 
       <form
         onSubmit={handleSubmit}
-        aria-label="Tassa di soggiorno"
+        aria-label={m.settings.cityTax}
         className="space-y-4 rounded-2xl border border-stone-200 bg-white p-6 shadow-sm"
       >
-        <h3 className="text-sm font-semibold text-stone-900">Tassa di soggiorno</h3>
+        <h3 className="text-sm font-semibold text-stone-900">{m.settings.cityTax}</h3>
         <p className="flex items-start gap-2 rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-900">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          Ogni Comune decide tariffa, numero massimo di notti ed esenzioni, spesso in base alle
-          stelle della struttura, e le aggiorna ogni anno: verificale sul sito del tuo Comune. Le
-          nuove prenotazioni useranno questa tariffa; quelle già fatte mantengono la loro.
+          {m.settings.cityTaxInfo}
         </p>
 
         {settingsQuery.isPending ? (
-          <p className="text-xs text-stone-500">Caricamento...</p>
+          <p className="text-xs text-stone-500">{m.common.loading}</p>
         ) : (
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block text-xs font-medium text-stone-700">
-              Comune
+              {m.settings.city}
               <input
                 type="text"
                 value={city}
                 onChange={(e) => setCity(e.target.value)}
-                placeholder="es. Firenze"
+                placeholder={m.settings.cityPlaceholder}
                 className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
               />
             </label>
             <label className="block text-xs font-medium text-stone-700">
-              Tariffa per persona a notte (€)
+              {m.settings.rate}
               <input
                 type="number"
                 step="0.01"
@@ -108,7 +108,7 @@ export function PropertySettingsView({ propertyId }: PropertySettingsViewProps) 
               />
             </label>
             <label className="block text-xs font-medium text-stone-700">
-              Massimo notti tassate (vuoto = nessun limite)
+              {m.settings.maxNights}
               <input
                 type="number"
                 min="1"
@@ -124,7 +124,7 @@ export function PropertySettingsView({ propertyId }: PropertySettingsViewProps) 
                 checked={childrenExempt}
                 onChange={(e) => setChildrenExempt(e.target.checked)}
               />
-              Bambini esenti
+              {m.settings.childrenExempt}
             </label>
           </div>
         )}
@@ -136,12 +136,12 @@ export function PropertySettingsView({ propertyId }: PropertySettingsViewProps) 
         )}
         <div className="flex items-center gap-3">
           <Button type="submit" size="sm" disabled={saveMutation.isPending}>
-            Salva
+            {m.common.save}
           </Button>
           {saved && (
             <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700">
               <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-              Salvato
+              {m.settings.saved}
             </span>
           )}
         </div>

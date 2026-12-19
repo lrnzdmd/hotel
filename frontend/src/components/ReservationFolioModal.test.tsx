@@ -85,7 +85,10 @@ describe("ReservationFolioModal extras", () => {
 
     await user.selectOptions(category, "city_tax");
     expect(await screen.findByRole("note")).toHaveTextContent("Comune di Firenze");
-    expect(description).toHaveValue("Tassa di soggiorno (2 persone × 3 notti × €7.00)");
+    // Intl puts a non-breaking space before the euro sign.
+    expect((description as HTMLInputElement).value.replace(/\s/g, " ")).toBe(
+      "Tassa di soggiorno (2 persone × 3 notti × 7,00 €)",
+    );
     expect(screen.getByRole("spinbutton", { name: "Importo movimento" })).toHaveValue(42);
 
     await user.selectOptions(category, "spa");

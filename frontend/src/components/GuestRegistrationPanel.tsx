@@ -25,14 +25,7 @@ import {
   saveGuest,
   scanGuestDocument,
 } from "@/lib/api/client";
-
-const DOC_TYPE_LABELS: Record<GuestDocumentType, string> = {
-  id_card: "Carta d'identità",
-  passport: "Passaporto",
-  driving_license: "Patente",
-  residence_permit: "Permesso di soggiorno",
-  other: "Altro documento",
-};
+import { formatDate, useI18n } from "@/i18n";
 
 const FIELD_KEYS = [
   "last_name",
@@ -48,20 +41,6 @@ const FIELD_KEYS = [
   "document_expiry",
 ] as const;
 type FieldKey = (typeof FIELD_KEYS)[number];
-
-const FIELD_LABELS: Record<FieldKey, string> = {
-  last_name: "Cognome",
-  first_name: "Nome",
-  sex: "Sesso",
-  birth_date: "Data di nascita",
-  birth_place: "Luogo di nascita",
-  birth_country: "Stato di nascita",
-  citizenship: "Cittadinanza",
-  document_type: "Tipo documento",
-  document_number: "Numero documento",
-  document_issuer: "Rilasciato da",
-  document_expiry: "Scadenza documento",
-};
 
 type FormState = Record<FieldKey, string> & { is_primary: boolean };
 
@@ -108,12 +87,6 @@ function toRequest(form: FormState, source: "scan" | "manual"): GuestRegistratio
   };
 }
 
-function formatDate(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const [y, m, d] = iso.split("-");
-  return `${d}/${m}/${y}`;
-}
-
 /** Shrink phone photos before upload (faster local reading); falls back to the original. */
 async function shrinkImage(file: File, maxSide = 1600): Promise<Blob> {
   try {
@@ -147,12 +120,13 @@ function PhotoPicker({
   file: File | null;
   onChange: (file: File | null) => void;
 }) {
+  const { m } = useI18n();
   return (
     <div className="text-xs font-medium text-stone-700">
       <span>{label}</span>
       <label className="mt-1 flex cursor-pointer items-center gap-2 rounded-lg border-2 border-dashed border-stone-300 bg-white px-3 py-3 text-stone-700 hover:border-slate-500 hover:bg-stone-50">
         <ImagePlus className="h-5 w-5 shrink-0 text-slate-600" aria-hidden="true" />
-        <span className="truncate">{file ? file.name : "Scegli foto o scatta"}</span>
+        <span className="truncate">{file ? file.name : m.guests.choosePhoto}</span>
         <input
           type="file"
           accept={PHOTO_TYPES}
@@ -171,6 +145,7 @@ interface Props {
 }
 
 export function GuestRegistrationPanel({ propertyId, reservation }: Props) {
+  const { m } = useI18n();
   const queryClient = useQueryClient();
   const queryKey = ["guests", propertyId, reservation.id];
   const guestsQuery = useQuery({
@@ -211,7 +186,7 @@ export function GuestRegistrationPanel({ propertyId, reservation }: Props) {
 
   const scanMutation = useMutation({
     mutationFn: async () => {
-      if (!front) throw new Error("Carica la foto del documento.");
+      if (!front) throw new Error(m.guests.uploadPhoto);
       const [f, b] = await Promise.all([shrinkImage(front), back ? shrinkImage(back) : null]);
       return scanGuestDocument(propertyId, reservation.id, f, b);
     },
@@ -221,7 +196,7 @@ export function GuestRegistrationPanel({ propertyId, reservation }: Props) {
       setForm(toForm(result.fields, guests.length === 0));
       setError(null);
     },
-    onError: (err) => setError(err instanceof Error ? err.message : "Lettura non riuscita."),
+    onError: (err) => setError(err instanceof Error ? err.message : m.guests.readFailed),
   });
 
   const saveMutation = useMutation({
@@ -237,7 +212,7 @@ export function GuestRegistrationPanel({ propertyId, reservation }: Props) {
       reset();
     },
     onError: (err) =>
-      setError(err instanceof ApiError || err instanceof Error ? err.message : "Errore."),
+      setError(err instanceof ApiError || err instanceof Error ? err.message : m.guests.error),
   });
 
   const deleteMutation = useMutation({
@@ -278,36 +253,31 @@ export function GuestRegistrationPanel({ propertyId, reservation }: Props) {
     <div className="space-y-5">
       <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs text-emerald-900">
         <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-        <p>
-          La foto del documento viene letta sul server dell&apos;hotel e{" "}
-          <strong>non viene salvata</strong>. Si conservano solo i dati per la schedina della
-          Questura, cancellati in automatico
-          {purgeDate ? ` il ${formatDate(purgeDate)}` : " dopo la partenza"}.
-        </p>
+        <p>{m.guests.privacy(purgeDate ? formatDate(purgeDate) : null)}</p>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-semibold text-stone-900">
-          Schede ospiti ({guests.length}/{expected})
+          {m.guests.cards(guests.length, expected)}
         </h3>
         {canAdd && editing === null && (
           <div className="flex gap-2">
             <Button size="sm" onClick={startScan}>
               <Camera className="h-4 w-4" aria-hidden="true" />
-              Scansiona documento
+              {m.guests.scan}
             </Button>
             <Button size="sm" variant="outline" onClick={startNew}>
               <UserPlus className="h-4 w-4" aria-hidden="true" />
-              Compila a mano
+              {m.guests.manual}
             </Button>
           </div>
         )}
       </div>
 
-      {guestsQuery.isPending && <p className="text-xs text-stone-500">Caricamento schede...</p>}
+      {guestsQuery.isPending && <p className="text-xs text-stone-500">{m.guests.loading}</p>}
       {!guestsQuery.isPending && guests.length === 0 && editing === null && (
         <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-          Nessuna scheda ospite: scansiona il documento al check-in.
+          {m.guests.none}
         </p>
       )}
 
@@ -322,25 +292,26 @@ export function GuestRegistrationPanel({ propertyId, reservation }: Props) {
                 {g.last_name} {g.first_name}
                 {g.is_primary && (
                   <span className="ml-2 rounded-full bg-slate-900 px-2 py-0.5 text-[10px] font-semibold text-white">
-                    Capofamiglia
+                    {m.guests.primary}
                   </span>
                 )}
               </p>
               <p className="mt-0.5">
-                {g.birth_date ? `Nato/a il ${formatDate(g.birth_date)}` : "Data di nascita —"}
-                {g.birth_place ? ` a ${g.birth_place}` : ""}
+                {g.birth_date ? m.guests.born(formatDate(g.birth_date)) : m.guests.noBirthDate}
+                {g.birth_place ? m.guests.bornIn(g.birth_place) : ""}
                 {g.citizenship ? ` · ${g.citizenship}` : ""}
               </p>
               {g.document_type && (
                 <p className="mt-0.5 text-stone-500">
-                  {DOC_TYPE_LABELS[g.document_type]} {g.document_number ?? ""}
-                  {g.document_expiry ? ` · scade il ${formatDate(g.document_expiry)}` : ""}
+                  {m.guests.docTypes[g.document_type]} {g.document_number ?? ""}
+                  {g.document_expiry ? m.guests.expires(formatDate(g.document_expiry)) : ""}
                 </p>
               )}
               {g.missing_fields.length > 0 && (
                 <p className="mt-1 font-medium text-amber-700">
-                  Mancano:{" "}
-                  {g.missing_fields.map((f) => FIELD_LABELS[f as FieldKey] ?? f).join(", ")}
+                  {m.guests.missing(
+                    g.missing_fields.map((f) => m.guests.fields[f] ?? f).join(", "),
+                  )}
                 </p>
               )}
             </div>
@@ -349,7 +320,7 @@ export function GuestRegistrationPanel({ propertyId, reservation }: Props) {
                 size="sm"
                 variant="outline"
                 onClick={() => startEdit(g)}
-                aria-label={`Modifica scheda ${g.last_name}`}
+                aria-label={m.guests.edit(g.last_name)}
               >
                 <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
@@ -358,7 +329,7 @@ export function GuestRegistrationPanel({ propertyId, reservation }: Props) {
                 variant="outline"
                 disabled={deleteMutation.isPending}
                 onClick={() => deleteMutation.mutate(g.id)}
-                aria-label={`Elimina scheda ${g.last_name}`}
+                aria-label={m.guests.delete(g.last_name)}
               >
                 <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
@@ -369,20 +340,17 @@ export function GuestRegistrationPanel({ propertyId, reservation }: Props) {
 
       {editing !== null && source === "scan" && !scan && (
         <div className="space-y-3 rounded-xl border border-stone-200 bg-stone-50 p-4">
-          <p className="text-xs text-stone-700">
-            Fotografa o carica il documento. Per la carta d&apos;identità carica anche il retro: con
-            le righe &lt;&lt;&lt; i dati vengono verificati in automatico.
-          </p>
+          <p className="text-xs text-stone-700">{m.guests.scanHelp}</p>
           <div className="grid gap-3 sm:grid-cols-2">
             <PhotoPicker
-              label="Fronte (o pagina con la foto)"
-              ariaLabel="Foto fronte documento"
+              label={m.guests.front}
+              ariaLabel={m.guests.frontAria}
               file={front}
               onChange={setFront}
             />
             <PhotoPicker
-              label="Retro (facoltativo)"
-              ariaLabel="Foto retro documento"
+              label={m.guests.back}
+              ariaLabel={m.guests.backAria}
               file={back}
               onChange={setBack}
             />
@@ -403,10 +371,10 @@ export function GuestRegistrationPanel({ propertyId, reservation }: Props) {
               ) : (
                 <Camera className="h-4 w-4" aria-hidden="true" />
               )}
-              {scanMutation.isPending ? "Lettura in corso..." : "Leggi documento"}
+              {scanMutation.isPending ? m.guests.reading : m.guests.read}
             </Button>
             <Button size="sm" variant="outline" onClick={reset}>
-              Annulla
+              {m.common.cancel}
             </Button>
           </div>
         </div>
@@ -416,15 +384,14 @@ export function GuestRegistrationPanel({ propertyId, reservation }: Props) {
         <form
           onSubmit={handleSubmit}
           className="space-y-4 rounded-xl border border-stone-200 bg-white p-4"
-          aria-label="Scheda ospite"
+          aria-label={m.guests.formLabel}
         >
           {scan && (
             <div className="space-y-1.5">
               {scan.mrz_valid ? (
                 <p className="flex items-center gap-1.5 text-xs font-medium text-emerald-700">
                   <BadgeCheck className="h-4 w-4" aria-hidden="true" />
-                  Dati verificati con la banda di lettura ottica: controlla solo i campi senza
-                  spunta.
+                  {m.guests.verified}
                 </p>
               ) : null}
               {scan.warnings.map((w) => (
@@ -443,13 +410,13 @@ export function GuestRegistrationPanel({ propertyId, reservation }: Props) {
             {preview && scan && (
               <img
                 src={preview}
-                alt="Documento caricato"
+                alt={m.guests.uploadedDoc}
                 className="w-full rounded-lg border border-stone-200 object-contain"
               />
             )}
             <div className="grid gap-3 sm:grid-cols-2">
               {FIELD_KEYS.map((key) => {
-                const label = FIELD_LABELS[key];
+                const label = m.guests.fields[key];
                 const isVerified = verified.has(key);
                 const needsCheck = scan !== null && !isVerified && form[key] !== "";
                 const inputClass = `mt-1 w-full rounded-lg border px-3 py-2 text-xs ${
@@ -466,7 +433,7 @@ export function GuestRegistrationPanel({ propertyId, reservation }: Props) {
                       {isVerified && (
                         <BadgeCheck
                           className="h-3.5 w-3.5 text-emerald-600"
-                          aria-label="verificato"
+                          aria-label={m.guests.verifiedField}
                         />
                       )}
                     </span>
@@ -487,7 +454,7 @@ export function GuestRegistrationPanel({ propertyId, reservation }: Props) {
                         className={inputClass}
                       >
                         <option value="">—</option>
-                        {Object.entries(DOC_TYPE_LABELS).map(([value, text]) => (
+                        {Object.entries(m.guests.docTypes).map(([value, text]) => (
                           <option key={value} value={value}>
                             {text}
                           </option>
@@ -511,7 +478,7 @@ export function GuestRegistrationPanel({ propertyId, reservation }: Props) {
                   checked={form.is_primary}
                   onChange={(e) => setForm({ ...form, is_primary: e.target.checked })}
                 />
-                Capofamiglia / ospite principale (serve il documento)
+                {m.guests.primaryCheckbox}
               </label>
             </div>
           </div>
@@ -524,10 +491,10 @@ export function GuestRegistrationPanel({ propertyId, reservation }: Props) {
           <div className="flex gap-2">
             <Button type="submit" size="sm" disabled={saveMutation.isPending}>
               <BadgeCheck className="h-4 w-4" aria-hidden="true" />
-              Conferma e salva scheda
+              {m.guests.save}
             </Button>
             <Button type="button" size="sm" variant="outline" onClick={reset}>
-              Annulla
+              {m.common.cancel}
             </Button>
           </div>
         </form>

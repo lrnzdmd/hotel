@@ -1,16 +1,10 @@
-import {
-  ChevronLeft,
-  ChevronRight,
-  ExternalLink,
-  FileText,
-  ZoomIn,
-  ZoomOut,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight, ExternalLink, FileText, ZoomIn, ZoomOut } from "lucide-react";
 import { getDocument, GlobalWorkerOptions, type PDFDocumentProxy } from "pdfjs-dist";
 import { useEffect, useRef, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { type CitationResponse, documentFileUrl } from "@/lib/api/client";
+import { currentMessages, useI18n } from "@/i18n";
 
 // 100% local worker bundled by Vite (zero CDN calls, air-gapped compliant).
 GlobalWorkerOptions.workerSrc = new URL(
@@ -25,6 +19,7 @@ interface PdfViewerPaneProps {
 }
 
 export function PdfViewerPane({ propertyId, citation, onClose }: PdfViewerPaneProps) {
+  const { m } = useI18n();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState<number>(0);
@@ -74,7 +69,7 @@ export function PdfViewerPane({ propertyId, citation, onClose }: PdfViewerPanePr
         if (!cancelled) {
           setPdfDoc(null);
           setNumPages(0);
-          setLoadError("Impossibile caricare l'anteprima PDF. Usa 'Apri file' qui sopra.");
+          setLoadError(currentMessages().pdf.loadError);
           setLoading(false);
         }
       });
@@ -117,27 +112,22 @@ export function PdfViewerPane({ propertyId, citation, onClose }: PdfViewerPanePr
     return (
       <aside className="flex h-full min-h-[420px] flex-col items-center justify-center rounded-2xl border border-dashed border-stone-300 bg-white p-8 text-center">
         <FileText className="h-10 w-10 text-stone-400" aria-hidden="true" />
-        <h3 className="mt-3 text-base font-semibold text-stone-900">Verifica Documenti PDF</h3>
-        <p className="mt-1.5 max-w-xs text-sm text-stone-600">
-          Clicca su una citazione <span className="font-medium">[documento · p. N]</span> per
-          aprire subito la pagina esatta qui a destra.
-        </p>
+        <h3 className="mt-3 text-base font-semibold text-stone-900">{m.pdf.emptyTitle}</h3>
+        <p className="mt-1.5 max-w-xs text-sm text-stone-600">{m.pdf.emptyText}</p>
       </aside>
     );
   }
 
   return (
     <aside
-      aria-label="Viewer PDF documento citato"
+      aria-label={m.pdf.viewerLabel}
       className="flex flex-col rounded-2xl border border-stone-200 bg-white shadow-sm"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 px-4 py-3">
         <div className="min-w-0">
-          <p className="truncate text-sm font-semibold text-stone-900">
-            {citation.document_title}
-          </p>
+          <p className="truncate text-sm font-semibold text-stone-900">{citation.document_title}</p>
           <p className="text-xs text-stone-500">
-            [{citation.filename} · p. {citation.page_number}]
+            [{citation.filename} · {m.search.page(citation.page_number)}]
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -148,11 +138,11 @@ export function PdfViewerPane({ propertyId, citation, onClose }: PdfViewerPanePr
             className="inline-flex items-center gap-1 rounded-lg border border-stone-300 bg-white px-2.5 py-1 text-xs font-medium text-stone-900 hover:bg-stone-100"
           >
             <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-            Apri file
+            {m.pdf.openFile}
           </a>
           {onClose && (
             <Button variant="ghost" size="sm" onClick={onClose}>
-              Chiudi
+              {m.common.close}
             </Button>
           )}
         </div>
@@ -161,7 +151,7 @@ export function PdfViewerPane({ propertyId, citation, onClose }: PdfViewerPanePr
       {/* Highlighted cited excerpt bar */}
       <div className="border-b border-amber-200 bg-amber-50/80 px-4 py-3">
         <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-900">
-          Estratto citato · Pagina {citation.page_number}
+          {m.pdf.excerpt(citation.page_number)}
         </p>
         <p className="mt-1 text-xs leading-relaxed text-amber-950">{citation.excerpt}</p>
       </div>
@@ -175,20 +165,22 @@ export function PdfViewerPane({ propertyId, citation, onClose }: PdfViewerPanePr
                 size="sm"
                 onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
                 disabled={currentPage <= 1}
-                aria-label="Pagina precedente"
+                aria-label={m.pdf.prevPage}
               >
                 <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
               <span className="px-2 font-medium text-stone-700">
-                Pagina {currentPage}
+                {m.pdf.page(currentPage)}
                 {numPages > 0 ? ` / ${numPages}` : ""}
               </span>
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setCurrentPage((p) => (numPages > 0 ? Math.min(numPages, p + 1) : p + 1))}
+                onClick={() =>
+                  setCurrentPage((p) => (numPages > 0 ? Math.min(numPages, p + 1) : p + 1))
+                }
                 disabled={numPages > 0 && currentPage >= numPages}
-                aria-label="Pagina successiva"
+                aria-label={m.pdf.nextPage}
               >
                 <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
@@ -199,7 +191,7 @@ export function PdfViewerPane({ propertyId, citation, onClose }: PdfViewerPanePr
                 variant="outline"
                 size="sm"
                 onClick={() => setScale((s) => Math.max(0.75, Number((s - 0.15).toFixed(2))))}
-                aria-label="Riduci zoom"
+                aria-label={m.pdf.zoomOut}
               >
                 <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
@@ -210,7 +202,7 @@ export function PdfViewerPane({ propertyId, citation, onClose }: PdfViewerPanePr
                 variant="outline"
                 size="sm"
                 onClick={() => setScale((s) => Math.min(2.0, Number((s + 0.15).toFixed(2))))}
-                aria-label="Aumenta zoom"
+                aria-label={m.pdf.zoomIn}
               >
                 <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
@@ -220,7 +212,7 @@ export function PdfViewerPane({ propertyId, citation, onClose }: PdfViewerPanePr
           <div className="max-h-[560px] overflow-auto bg-stone-100 p-4">
             {loading && (
               <p className="py-12 text-center text-sm text-stone-600" role="status">
-                Caricamento pagina {currentPage}...
+                {m.pdf.loadingPage(currentPage)}
               </p>
             )}
             {loadError && (
@@ -228,20 +220,12 @@ export function PdfViewerPane({ propertyId, citation, onClose }: PdfViewerPanePr
                 {loadError}
               </p>
             )}
-            <canvas
-              ref={canvasRef}
-              className="mx-auto block rounded-md bg-white shadow-sm"
-            />
+            <canvas ref={canvasRef} className="mx-auto block rounded-md bg-white shadow-sm" />
           </div>
         </>
       ) : (
         <div className="p-5 text-sm text-stone-700">
-          <p>
-            Anteprima visuale disponibile per file PDF. Per questo documento (
-            <span className="font-medium">{citation.filename}</span>) usa il pulsante{" "}
-            <span className="font-medium">Apri file</span> o verifica l&apos;estratto evidenziato
-            qui sopra.
-          </p>
+          <p>{m.pdf.noPreview(citation.filename)}</p>
         </div>
       )}
     </aside>

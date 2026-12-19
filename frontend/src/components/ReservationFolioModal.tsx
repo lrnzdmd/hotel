@@ -43,62 +43,24 @@ import {
   type RoomResponse,
   updateReservation,
 } from "@/lib/api/client";
+import { currentMessages, formatDate, formatDateTime, useI18n } from "@/i18n";
 
 export type WorkspaceTabMode = "folio" | "stay" | "guests";
 type BillingWindowFilter = "all" | "window1" | "window2" | "payments";
 
-const CHARGE_LABELS: Record<ChargeCategory, string> = {
-  room: "Camera",
-  breakfast: "Colazione",
-  fnb: "Ristorante / Bar",
-  minibar: "Minibar",
-  spa: "Spa & Benessere",
-  city_tax: "Tassa di soggiorno",
-  late_checkout: "Late Check-out",
-  other: "Altro extra",
+const STATUS_BADGE: Record<ReservationStatus, string> = {
+  confirmed: "bg-sky-100 text-sky-900",
+  checked_in: "bg-emerald-100 text-emerald-900",
+  checked_out: "bg-stone-200 text-stone-800",
+  cancelled: "bg-red-100 text-red-800",
+  no_show: "bg-amber-100 text-amber-900",
 };
 
-// Pre-filled description for each extra; replaced when the category changes, unless the
-// operator has written their own.
-const CHARGE_DESCRIPTIONS: Record<ChargeCategory, string> = {
-  room: "Notte aggiuntiva",
-  breakfast: "Colazione",
-  fnb: "Ristorante / bar",
-  minibar: "Extra minibar / bar",
-  spa: "Spa & benessere",
-  city_tax: "Tassa di soggiorno",
-  late_checkout: "Late check-out",
-  other: "Extra",
-};
-
-const PAYMENT_LABELS: Record<PaymentMethod, string> = {
-  cash: "Contanti",
-  card: "Carta POS",
-  bank_transfer: "Bonifico",
-  agency_voucher: "Voucher TO / Azienda",
-};
-
-const CARD_BRAND_LABELS: Record<CardBrand, string> = {
-  visa: "Visa",
-  mastercard: "Mastercard",
-  amex: "American Express",
-  pagobancomat: "PagoBANCOMAT",
-  other: "Altra Carta",
-};
-
-const STATUS_LABELS: Record<ReservationStatus, { label: string; className: string }> = {
-  confirmed: { label: "In arrivo", className: "bg-sky-100 text-sky-900" },
-  checked_in: { label: "In-House", className: "bg-emerald-100 text-emerald-900" },
-  checked_out: { label: "Partito", className: "bg-stone-200 text-stone-800" },
-  cancelled: { label: "Cancellata", className: "bg-red-100 text-red-800" },
-  no_show: { label: "No-Show", className: "bg-amber-100 text-amber-900" },
-};
-
-const HK_BADGE: Record<HousekeepingStatus, { label: string; className: string }> = {
-  clean: { label: "Pulita", className: "bg-emerald-50 text-emerald-800 border-emerald-200" },
-  inspecting: { label: "In controllo", className: "bg-sky-50 text-sky-800 border-sky-200" },
-  dirty: { label: "Sporca", className: "bg-red-50 text-red-800 border-red-200" },
-  out_of_order: { label: "OOO", className: "bg-stone-200 text-stone-700 border-stone-300" },
+const HK_BADGE: Record<HousekeepingStatus, string> = {
+  clean: "bg-emerald-50 text-emerald-800 border-emerald-200",
+  inspecting: "bg-sky-50 text-sky-800 border-sky-200",
+  dirty: "bg-red-50 text-red-800 border-red-200",
+  out_of_order: "bg-stone-200 text-stone-700 border-stone-300",
 };
 
 function getBillingWindow(tx: FolioTransactionResponse): "window1" | "window2" | "payments" {
@@ -113,14 +75,7 @@ function localIsoDate(d: Date): string {
 }
 
 function formatDateTimeShort(iso: string): string {
-  const dt = new Date(iso);
-  if (Number.isNaN(dt.getTime())) return iso.slice(0, 10);
-  return dt.toLocaleString("it-IT", {
-    day: "2-digit",
-    month: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return Number.isNaN(new Date(iso).getTime()) ? iso.slice(0, 10) : formatDateTime(iso);
 }
 
 interface ReservationFolioModalProps {
@@ -138,6 +93,7 @@ export function ReservationFolioModal({
   initialEntryType = "payment",
   onClose,
 }: ReservationFolioModalProps) {
+  const { m } = useI18n();
   const queryClient = useQueryClient();
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTabMode>(initialTab);
   const guestsQuery = useQuery({
@@ -150,7 +106,9 @@ export function ReservationFolioModal({
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("card");
   const [cardBrand, setCardBrand] = useState<CardBrand>("visa");
   const [description, setDescription] = useState(
-    initialEntryType === "charge" ? "Extra minibar / bar" : "Saldo soggiorno POS",
+    initialEntryType === "charge"
+      ? currentMessages().folio.chargeDescriptions.minibar
+      : currentMessages().folio.paymentDescription,
   );
   const [amount, setAmount] = useState("");
   // Description / amount still as the form filled them (not typed by the operator).
@@ -196,14 +154,22 @@ export function ReservationFolioModal({
   const cityTax = wantsCityTax ? cityTaxQuery.data : undefined;
   useEffect(() => {
     if (!cityTax) return;
-    if (descriptionAuto) setDescription(cityTax.description);
+    if (descriptionAuto) {
+      setDescription(
+        currentMessages().folio.cityTaxDescription(
+          cityTax.taxable_guests,
+          cityTax.taxable_nights,
+          formatEuro(cityTax.rate),
+        ),
+      );
+    }
     if (amountAuto) setAmount(Number(cityTax.amount) > 0 ? String(cityTax.amount) : "");
   }, [cityTax, descriptionAuto, amountAuto]);
 
   function changeChargeCategory(next: ChargeCategory) {
     setChargeCategory(next);
     if (descriptionAuto || description.trim() === "") {
-      setDescription(CHARGE_DESCRIPTIONS[next]);
+      setDescription(m.folio.chargeDescriptions[next]);
       setDescriptionAuto(true);
     }
     if (amountAuto) setAmount("");
@@ -304,9 +270,9 @@ export function ReservationFolioModal({
     },
     onError: (err) => {
       if (err instanceof ApiError && err.status === 403) {
-        setActionError("Gli sconti li può fare solo il Back Office o la Direzione.");
+        setActionError(m.folio.discountForbidden);
       } else {
-        setActionError(err instanceof ApiError ? err.detail : "Errore durante lo storno.");
+        setActionError(err instanceof ApiError ? err.detail : m.folio.adjustError);
       }
     },
   });
@@ -336,7 +302,7 @@ export function ReservationFolioModal({
   function handleAdjustSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (adjReason.trim().length < 3) {
-      setActionError("Scrivi il motivo dello storno o dello sconto.");
+      setActionError(m.folio.reasonRequired);
       return;
     }
     adjustMutation.mutate();
@@ -359,7 +325,7 @@ export function ReservationFolioModal({
       invalidateAllPms();
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.detail : "Errore registrazione movimento.");
+      setActionError(err instanceof ApiError ? err.detail : m.folio.postError);
     },
   });
 
@@ -370,7 +336,7 @@ export function ReservationFolioModal({
       invalidateAllPms();
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.detail : "Impossibile fare il check-in.");
+      setActionError(err instanceof ApiError ? err.detail : m.folio.checkInError);
     },
   });
 
@@ -381,7 +347,7 @@ export function ReservationFolioModal({
       invalidateAllPms();
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.detail : "Impossibile fare il check-out.");
+      setActionError(err instanceof ApiError ? err.detail : m.folio.checkOutError);
     },
   });
 
@@ -393,7 +359,7 @@ export function ReservationFolioModal({
       onClose();
     },
     onError: (err) => {
-      setActionError(err instanceof ApiError ? err.detail : "Impossibile cancellare.");
+      setActionError(err instanceof ApiError ? err.detail : m.folio.cancelError);
     },
   });
 
@@ -415,7 +381,7 @@ export function ReservationFolioModal({
     },
     onError: (err) => {
       setStaySaveOk(false);
-      setActionError(err instanceof ApiError ? err.detail : "Impossibile aggiornare la scheda.");
+      setActionError(err instanceof ApiError ? err.detail : m.folio.updateError);
     },
   });
 
@@ -435,7 +401,7 @@ export function ReservationFolioModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Scheda Prenotazione e Conto Ospite"
+      aria-label={m.folio.dialogLabel}
       className="fixed inset-0 z-50 flex justify-end bg-stone-950/45 backdrop-blur-[1px]"
     >
       {/* OPERA Cloud Slide-Over Reservation Workspace */}
@@ -447,7 +413,7 @@ export function ReservationFolioModal({
               <div className="flex flex-wrap items-center gap-2">
                 <Receipt className="h-4 w-4 text-amber-400" aria-hidden="true" />
                 <h2 className="truncate text-lg font-semibold text-white">
-                  {res ? res.guest_name : "Caricamento scheda..."}
+                  {res ? res.guest_name : m.folio.loading}
                 </h2>
                 {res && (
                   <>
@@ -455,9 +421,9 @@ export function ReservationFolioModal({
                       #{res.id.slice(0, 8).toUpperCase()}
                     </span>
                     <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${STATUS_LABELS[res.status].className}`}
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${STATUS_BADGE[res.status]}`}
                     >
-                      {STATUS_LABELS[res.status].label}
+                      {m.resStatus[res.status]}
                     </span>
                   </>
                 )}
@@ -467,19 +433,19 @@ export function ReservationFolioModal({
                 <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-300">
                   <span className="inline-flex items-center gap-1 font-medium text-white">
                     <BedDouble className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-                    Camera {res.room_number ?? "Da assegnare"}
+                    {m.folio.roomOrUnassigned(res.room_number)}
                   </span>
                   {activeRoom && (
                     <span
-                      className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${HK_BADGE[activeRoom.housekeeping_status].className}`}
+                      className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${HK_BADGE[activeRoom.housekeeping_status]}`}
                     >
-                      {HK_BADGE[activeRoom.housekeeping_status].label}
+                      {m.hk[activeRoom.housekeeping_status]}
                     </span>
                   )}
                   <span>·</span>
                   <span className="tabular-nums">
-                    {res.check_in} → {res.check_out} ({res.nights}{" "}
-                    {res.nights === 1 ? "notte" : "notti"})
+                    {formatDate(res.check_in)} → {formatDate(res.check_out)} (
+                    {m.common.nights(res.nights)})
                   </span>
                   <span>·</span>
                   <span>
@@ -493,7 +459,7 @@ export function ReservationFolioModal({
               variant="ghost"
               size="sm"
               onClick={onClose}
-              aria-label="Chiudi scheda"
+              aria-label={m.folio.close}
               className="text-slate-300 hover:bg-slate-800 hover:text-white"
             >
               <X className="h-4 w-4" aria-hidden="true" />
@@ -504,19 +470,19 @@ export function ReservationFolioModal({
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-700/80 bg-slate-800/70 px-4 py-3">
               <div className="grid grid-cols-3 gap-5 text-xs">
                 <div>
-                  <span className="text-slate-400">Totale Addebiti</span>
+                  <span className="text-slate-400">{m.folio.totalCharges}</span>
                   <p className="text-base font-bold tabular-nums text-white">
                     {formatEuro(res.total_charges)}
                   </p>
                 </div>
                 <div>
-                  <span className="text-slate-400">Incassato</span>
+                  <span className="text-slate-400">{m.folio.paid}</span>
                   <p className="text-base font-bold tabular-nums text-emerald-400">
                     {formatEuro(res.total_paid)}
                   </p>
                 </div>
                 <div>
-                  <span className="text-slate-400">Saldo Aperto</span>
+                  <span className="text-slate-400">{m.folio.balance}</span>
                   <p
                     className={
                       Number(res.balance_due) > 0
@@ -539,22 +505,22 @@ export function ReservationFolioModal({
                       className="inline-flex items-center gap-1 rounded-lg border border-amber-400/60 bg-amber-400/10 px-2.5 py-1.5 text-xs font-semibold text-amber-300 hover:bg-amber-400/20"
                     >
                       <IdCard className="h-4 w-4" aria-hidden="true" />
-                      Scheda ospite mancante
+                      {m.folio.guestCardMissing}
                     </button>
                   )}
                 {res.status === "confirmed" && (
                   <>
                     {!res.room_number && (
                       <select
-                        aria-label="Assegna camera per check-in"
+                        aria-label={m.folio.assignRoom}
                         value={assignRoom}
                         onChange={(e) => setAssignRoom(e.target.value)}
                         className="rounded-lg border border-slate-600 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
                       >
-                        <option value="">Scegli camera...</option>
+                        <option value="">{m.folio.chooseRoom}</option>
                         {checkInChoices.map((r) => (
                           <option key={r.id} value={r.number}>
-                            {r.number} ({r.category})
+                            {r.number} ({m.roomCategories[r.category]})
                           </option>
                         ))}
                       </select>
@@ -576,7 +542,7 @@ export function ReservationFolioModal({
                       className="border-slate-600 bg-slate-800 text-slate-200 hover:bg-slate-700"
                     >
                       <XCircle className="h-4 w-4" aria-hidden="true" />
-                      Cancella
+                      {m.folio.cancelBooking}
                     </Button>
                   </>
                 )}
@@ -610,7 +576,7 @@ export function ReservationFolioModal({
                   : "rounded-lg px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
               }
             >
-              Folio &amp; Cassa
+              {m.folio.tabFolio}
             </button>
             <button
               type="button"
@@ -625,7 +591,7 @@ export function ReservationFolioModal({
                   : "rounded-lg px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
               }
             >
-              Soggiorno &amp; Modifica
+              {m.folio.tabStay}
             </button>
             <button
               type="button"
@@ -639,16 +605,14 @@ export function ReservationFolioModal({
                   : "rounded-lg px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
               }
             >
-              Ospiti &amp; Documenti
+              {m.folio.tabGuests}
             </button>
           </div>
         </div>
 
         {/* Scrollable Workspace Content */}
         <div className="flex-1 overflow-y-auto p-6">
-          {folioQuery.isPending && (
-            <p className="text-sm text-stone-600">Caricamento conto e movimenti...</p>
-          )}
+          {folioQuery.isPending && <p className="text-sm text-stone-600">{m.folio.loadingFolio}</p>}
 
           {actionError && (
             <div
@@ -667,15 +631,13 @@ export function ReservationFolioModal({
                 className="space-y-3 rounded-xl border border-stone-200 bg-stone-50/70 p-4"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-stone-900">
-                    Registra Incasso o Extra sul Conto
-                  </h3>
+                  <h3 className="text-sm font-semibold text-stone-900">{m.folio.postTitle}</h3>
                   <div className="flex gap-1.5">
                     <button
                       type="button"
                       onClick={() => {
                         setEntryType("payment");
-                        setDescription("Saldo soggiorno POS");
+                        setDescription(m.folio.paymentDescription);
                         if (Number(res.balance_due) > 0) setAmount(String(res.balance_due));
                       }}
                       className={
@@ -685,13 +647,13 @@ export function ReservationFolioModal({
                       }
                     >
                       <Banknote className="h-3.5 w-3.5" aria-hidden="true" />
-                      Incasso
+                      {m.folio.payment}
                     </button>
                     <button
                       type="button"
                       onClick={() => {
                         setEntryType("charge");
-                        setDescription(CHARGE_DESCRIPTIONS[chargeCategory]);
+                        setDescription(m.folio.chargeDescriptions[chargeCategory]);
                         setDescriptionAuto(true);
                       }}
                       className={
@@ -701,7 +663,7 @@ export function ReservationFolioModal({
                       }
                     >
                       <PlusCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                      Addebito Extra
+                      {m.folio.charge}
                     </button>
                   </div>
                 </div>
@@ -710,14 +672,16 @@ export function ReservationFolioModal({
                   {entryType === "payment" ? (
                     <>
                       <div>
-                        <label className="block text-xs font-medium text-stone-700">Metodo</label>
+                        <label className="block text-xs font-medium text-stone-700">
+                          {m.folio.method}
+                        </label>
                         <select
-                          aria-label="Metodo pagamento"
+                          aria-label={m.folio.methodLabel}
                           value={paymentMethod}
                           onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
                           className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
                         >
-                          {Object.entries(PAYMENT_LABELS).map(([k, v]) => (
+                          {Object.entries(m.paymentMethods).map(([k, v]) => (
                             <option key={k} value={k}>
                               {v}
                             </option>
@@ -727,15 +691,15 @@ export function ReservationFolioModal({
                       {paymentMethod === "card" && (
                         <div>
                           <label className="block text-xs font-medium text-stone-700">
-                            Circuito Carta
+                            {m.folio.cardBrand}
                           </label>
                           <select
-                            aria-label="Circuito carta"
+                            aria-label={m.folio.cardBrandLabel}
                             value={cardBrand}
                             onChange={(e) => setCardBrand(e.target.value as CardBrand)}
                             className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
                           >
-                            {Object.entries(CARD_BRAND_LABELS).map(([k, v]) => (
+                            {Object.entries(m.cardBrands).map(([k, v]) => (
                               <option key={k} value={k}>
                                 {v}
                               </option>
@@ -746,14 +710,16 @@ export function ReservationFolioModal({
                     </>
                   ) : (
                     <div>
-                      <label className="block text-xs font-medium text-stone-700">Categoria</label>
+                      <label className="block text-xs font-medium text-stone-700">
+                        {m.folio.category}
+                      </label>
                       <select
-                        aria-label="Categoria addebito"
+                        aria-label={m.folio.categoryLabel}
                         value={chargeCategory}
                         onChange={(e) => changeChargeCategory(e.target.value as ChargeCategory)}
                         className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs"
                       >
-                        {Object.entries(CHARGE_LABELS).map(([k, v]) => (
+                        {Object.entries(m.charges).map(([k, v]) => (
                           <option key={k} value={k}>
                             {v}
                           </option>
@@ -767,7 +733,9 @@ export function ReservationFolioModal({
                       entryType === "payment" && paymentMethod === "card" ? "" : "sm:col-span-2"
                     }
                   >
-                    <label className="block text-xs font-medium text-stone-700">Descrizione</label>
+                    <label className="block text-xs font-medium text-stone-700">
+                      {m.folio.description}
+                    </label>
                     <input
                       type="text"
                       required
@@ -787,20 +755,21 @@ export function ReservationFolioModal({
                     >
                       {Number(cityTax.amount) > 0 ? (
                         <>
-                          Suggerito: <strong>{formatEuro(cityTax.amount)}</strong> ·{" "}
-                          {cityTax.taxable_guests} × {cityTax.taxable_nights}{" "}
-                          {cityTax.taxable_nights === 1 ? "notte" : "notti"} ×{" "}
-                          {formatEuro(cityTax.rate)}
-                          {cityTax.city ? ` (Comune di ${cityTax.city})` : ""}
+                          {m.folio.cityTaxSuggested} <strong>{formatEuro(cityTax.amount)}</strong> ·{" "}
+                          {m.folio.cityTaxCalc(
+                            cityTax.taxable_guests,
+                            cityTax.taxable_nights,
+                            formatEuro(cityTax.rate),
+                          )}
+                          {cityTax.city ? ` (${m.folio.cityOf(cityTax.city)})` : ""}
                           {Number(cityTax.already_charged) > 0
-                            ? ` · già addebitati ${formatEuro(cityTax.already_charged)}`
+                            ? ` · ${m.folio.alreadyCharged(formatEuro(cityTax.already_charged))}`
                             : ""}
                         </>
                       ) : (
                         <>
-                          Tassa di soggiorno già addebitata per intero (
-                          {formatEuro(cityTax.already_charged)}
-                          {cityTax.city ? `, Comune di ${cityTax.city}` : ""}).
+                          {m.folio.cityTaxFull(formatEuro(cityTax.already_charged))}
+                          {cityTax.city ? ` ${m.folio.cityOf(cityTax.city)}.` : ""}
                         </>
                       )}
                     </p>
@@ -809,18 +778,18 @@ export function ReservationFolioModal({
                   <div>
                     <div className="flex items-center justify-between gap-1">
                       <label className="block text-xs font-medium text-stone-700">
-                        Importo (€)
+                        {m.folio.amount}
                       </label>
                       {entryType === "payment" && Number(res.balance_due) > 0 && (
                         <button
                           type="button"
                           onClick={() => {
                             setAmount(String(res.balance_due));
-                            setDescription("Saldo soggiorno POS");
+                            setDescription(m.folio.paymentDescription);
                           }}
                           className="text-[11px] font-semibold text-emerald-700 hover:underline"
                         >
-                          Salda tutto ({formatEuro(res.balance_due)})
+                          {m.folio.payAll(formatEuro(res.balance_due))}
                         </button>
                       )}
                     </div>
@@ -830,7 +799,7 @@ export function ReservationFolioModal({
                         step="0.01"
                         min="0.01"
                         required
-                        aria-label="Importo movimento"
+                        aria-label={m.folio.amountLabel}
                         placeholder={String(res.balance_due)}
                         value={amount}
                         onChange={(e) => {
@@ -840,7 +809,7 @@ export function ReservationFolioModal({
                         className="w-full rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-xs tabular-nums"
                       />
                       <Button type="submit" size="sm" disabled={postTxMutation.isPending}>
-                        Registra
+                        {m.folio.post}
                       </Button>
                     </div>
                   </div>
@@ -851,16 +820,14 @@ export function ReservationFolioModal({
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
-                    <h3 className="text-sm font-semibold text-stone-900">
-                      Estratto Conto (Billing Windows)
-                    </h3>
+                    <h3 className="text-sm font-semibold text-stone-900">{m.folio.statement}</h3>
                     <button
                       type="button"
                       onClick={openSconto}
                       className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
                     >
                       <Percent className="h-3 w-3" aria-hidden="true" />
-                      Sconto
+                      {m.folio.discount}
                     </button>
                   </div>
                   <div className="flex flex-wrap gap-1.5">
@@ -873,7 +840,7 @@ export function ReservationFolioModal({
                           : "rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-50"
                       }
                     >
-                      Tutte ({folio.entries.length})
+                      {m.folio.allEntries(folio.entries.length)}
                     </button>
                     <button
                       type="button"
@@ -884,7 +851,7 @@ export function ReservationFolioModal({
                           : "rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-50"
                       }
                     >
-                      Finestra 1 · Camera &amp; Tasse ({formatEuro(windowStats.window1)})
+                      {m.folio.window1(formatEuro(windowStats.window1))}
                     </button>
                     <button
                       type="button"
@@ -895,7 +862,7 @@ export function ReservationFolioModal({
                           : "rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-50"
                       }
                     >
-                      Finestra 2 · Extra &amp; F&amp;B ({formatEuro(windowStats.window2)})
+                      {m.folio.window2(formatEuro(windowStats.window2))}
                     </button>
                     <button
                       type="button"
@@ -906,7 +873,7 @@ export function ReservationFolioModal({
                           : "rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-medium text-stone-700 hover:bg-stone-50"
                       }
                     >
-                      Incassi ({formatEuro(windowStats.payments)})
+                      {m.folio.payments(formatEuro(windowStats.payments))}
                     </button>
                   </div>
                 </div>
@@ -914,20 +881,16 @@ export function ReservationFolioModal({
                 {adjustMode && (
                   <form
                     onSubmit={handleAdjustSubmit}
-                    aria-label={
-                      adjustMode === "storno" ? "Storno riga del conto" : "Sconto sul conto"
-                    }
+                    aria-label={adjustMode === "storno" ? m.folio.stornoForm : m.folio.discountForm}
                     className="mt-2.5 space-y-3 rounded-xl border border-amber-300 bg-amber-50/70 p-4"
                   >
                     <h4 className="text-sm font-semibold text-amber-950">
                       {adjustMode === "storno" && adjustTarget
-                        ? `Storno di «${adjustTarget.description}»`
-                        : "Sconto sul conto"}
+                        ? m.folio.stornoOf(adjustTarget.description)
+                        : m.folio.discountForm}
                     </h4>
                     <p className="text-xs text-amber-900">
-                      {adjustMode === "storno"
-                        ? "Annulla la riga (tutta o in parte). La riga originale resta visibile per il controllo di fine giornata."
-                        : "Riduce gli addebiti di una voce. Riservato a Back Office e Direzione."}
+                      {adjustMode === "storno" ? m.folio.stornoHelp : m.folio.discountHelp}
                     </p>
                     <div className="grid gap-3 sm:grid-cols-3">
                       {adjustMode === "sconto" && (
@@ -936,7 +899,7 @@ export function ReservationFolioModal({
                             htmlFor="adj-category"
                             className="block text-xs font-medium text-stone-700"
                           >
-                            Voce
+                            {m.folio.item}
                           </label>
                           <select
                             id="adj-category"
@@ -944,7 +907,7 @@ export function ReservationFolioModal({
                             onChange={(e) => setAdjCategory(e.target.value as ChargeCategory)}
                             className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs"
                           >
-                            {Object.entries(CHARGE_LABELS).map(([k, v]) => (
+                            {Object.entries(m.charges).map(([k, v]) => (
                               <option key={k} value={k}>
                                 {v}
                               </option>
@@ -957,7 +920,7 @@ export function ReservationFolioModal({
                           htmlFor="adj-amount"
                           className="block text-xs font-medium text-stone-700"
                         >
-                          Importo (€)
+                          {m.folio.amount}
                         </label>
                         <input
                           id="adj-amount"
@@ -973,7 +936,7 @@ export function ReservationFolioModal({
                           htmlFor="adj-reason"
                           className="block text-xs font-medium text-stone-700"
                         >
-                          Motivo
+                          {m.folio.reason}
                         </label>
                         <input
                           id="adj-reason"
@@ -981,8 +944,8 @@ export function ReservationFolioModal({
                           onChange={(e) => setAdjReason(e.target.value)}
                           placeholder={
                             adjustMode === "storno"
-                              ? "Es. addebitato per errore"
-                              : "Es. cortesia per disagio"
+                              ? m.folio.stornoPlaceholder
+                              : m.folio.discountPlaceholder
                           }
                           required
                           minLength={3}
@@ -993,10 +956,10 @@ export function ReservationFolioModal({
                     </div>
                     <div className="flex justify-end gap-2">
                       <Button type="button" variant="outline" size="sm" onClick={closeAdjust}>
-                        Annulla
+                        {m.common.cancel}
                       </Button>
                       <Button type="submit" size="sm" disabled={adjustMutation.isPending}>
-                        {adjustMode === "storno" ? "Conferma storno" : "Applica sconto"}
+                        {adjustMode === "storno" ? m.folio.confirmStorno : m.folio.applyDiscount}
                       </Button>
                     </div>
                   </form>
@@ -1006,13 +969,13 @@ export function ReservationFolioModal({
                   <table className="w-full text-left text-xs">
                     <thead className="bg-stone-50 text-[11px] uppercase tracking-wider text-stone-500">
                       <tr>
-                        <th className="px-3 py-2 font-semibold">Data</th>
-                        <th className="px-3 py-2 font-semibold">Win</th>
-                        <th className="px-3 py-2 font-semibold">Tipo</th>
-                        <th className="px-3 py-2 font-semibold">Dettaglio</th>
-                        <th className="px-3 py-2 text-right font-semibold">Importo</th>
+                        <th className="px-3 py-2 font-semibold">{m.folio.colDate}</th>
+                        <th className="px-3 py-2 font-semibold">{m.folio.colWindow}</th>
+                        <th className="px-3 py-2 font-semibold">{m.folio.colType}</th>
+                        <th className="px-3 py-2 font-semibold">{m.folio.colDetail}</th>
+                        <th className="px-3 py-2 text-right font-semibold">{m.folio.colAmount}</th>
                         <th className="px-3 py-2">
-                          <span className="sr-only">Azioni</span>
+                          <span className="sr-only">{m.folio.colActions}</span>
                         </th>
                       </tr>
                     </thead>
@@ -1020,7 +983,7 @@ export function ReservationFolioModal({
                       {filteredEntries.length === 0 ? (
                         <tr>
                           <td colSpan={6} className="px-3 py-5 text-center text-stone-500">
-                            Nessun movimento in questa finestra di fatturazione.
+                            {m.folio.noEntries}
                           </td>
                         </tr>
                       ) : (
@@ -1053,24 +1016,24 @@ export function ReservationFolioModal({
                                   <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-900">
                                     <Undo2 className="h-3 w-3" aria-hidden="true" />
                                     {tx.entry_type === "refund"
-                                      ? "Storno incasso"
+                                      ? m.folio.refundStorno
                                       : tx.reverses_id
-                                        ? "Storno"
-                                        : "Sconto"}
+                                        ? m.folio.storno
+                                        : m.folio.discount}
                                   </span>
                                 ) : tx.entry_type === "charge" ? (
                                   <span className="rounded-full bg-stone-100 px-2 py-0.5 font-medium text-stone-800">
                                     {tx.charge_category
-                                      ? CHARGE_LABELS[tx.charge_category]
-                                      : "Addebito"}
+                                      ? m.charges[tx.charge_category]
+                                      : m.folio.chargeGeneric}
                                   </span>
                                 ) : (
                                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 font-medium text-emerald-800">
                                     <CreditCard className="h-3 w-3" aria-hidden="true" />
                                     {tx.payment_method
-                                      ? PAYMENT_LABELS[tx.payment_method]
-                                      : "Incasso"}
-                                    {tx.card_brand ? ` · ${CARD_BRAND_LABELS[tx.card_brand]}` : ""}
+                                      ? m.paymentMethods[tx.payment_method]
+                                      : m.folio.paymentGeneric}
+                                    {tx.card_brand ? ` · ${m.cardBrands[tx.card_brand]}` : ""}
                                   </span>
                                 )}
                               </td>
@@ -1082,12 +1045,12 @@ export function ReservationFolioModal({
                                 </span>
                                 {fullyReversed && (
                                   <span className="ml-1.5 rounded bg-stone-100 px-1.5 py-0.5 text-[10px] font-semibold text-stone-600">
-                                    stornato
+                                    {m.folio.reversed}
                                   </span>
                                 )}
                                 {tx.reason && (
                                   <span className="mt-0.5 block text-[11px] text-stone-500">
-                                    Motivo: {tx.reason}
+                                    {m.folio.reasonLine(tx.reason)}
                                   </span>
                                 )}
                               </td>
@@ -1111,11 +1074,11 @@ export function ReservationFolioModal({
                                   <button
                                     type="button"
                                     onClick={() => openStorno(tx)}
-                                    aria-label={`Storna ${tx.description}`}
+                                    aria-label={m.folio.stornoAria(tx.description)}
                                     className="inline-flex items-center gap-1 rounded-md border border-stone-200 bg-white px-2 py-1 text-[11px] font-medium text-stone-700 hover:bg-amber-50 hover:text-amber-900"
                                   >
                                     <Undo2 className="h-3 w-3" aria-hidden="true" />
-                                    Storna
+                                    {m.folio.stornoButton}
                                   </button>
                                 )}
                               </td>
@@ -1137,17 +1100,14 @@ export function ReservationFolioModal({
           {res && workspaceTab === "stay" && (
             <form onSubmit={handleStaySubmit} className="space-y-4">
               <div className="rounded-xl border border-stone-200 bg-stone-50/70 p-4">
-                <h3 className="text-sm font-semibold text-stone-900">
-                  Dati Soggiorno, Assegnazione Camera &amp; Tracce Operative
-                </h3>
-                <p className="mt-0.5 text-xs text-stone-500">
-                  Aggiorna i recapiti ospite, sposta la camera, modifica la tariffa notturna o
-                  aggiungi note per reparto/turno.
-                </p>
+                <h3 className="text-sm font-semibold text-stone-900">{m.folio.stayTitle}</h3>
+                <p className="mt-0.5 text-xs text-stone-500">{m.folio.stayIntro}</p>
 
                 <div className="mt-4 grid gap-3 sm:grid-cols-2">
                   <div>
-                    <label className="block text-xs font-medium text-stone-700">Email ospite</label>
+                    <label className="block text-xs font-medium text-stone-700">
+                      {m.folio.guestEmail}
+                    </label>
                     <input
                       type="email"
                       value={editEmail}
@@ -1157,7 +1117,7 @@ export function ReservationFolioModal({
                   </div>
                   <div>
                     <label className="block text-xs font-medium text-stone-700">
-                      Telefono ospite
+                      {m.folio.guestPhone}
                     </label>
                     <input
                       type="text"
@@ -1169,19 +1129,19 @@ export function ReservationFolioModal({
 
                   <div>
                     <label className="block text-xs font-medium text-stone-700">
-                      Camera assegnata
+                      {m.folio.assignedRoom}
                     </label>
                     <select
-                      aria-label="Camera assegnata soggiorno"
+                      aria-label={m.folio.assignedRoomLabel}
                       value={editRoomNumber}
                       onChange={(e) => setEditRoomNumber(e.target.value)}
                       className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs"
                     >
-                      <option value="">Nessuna camera assegnata</option>
+                      <option value="">{m.folio.noRoom}</option>
                       {roomChoices.map((r) => (
                         <option key={r.id} value={r.number}>
-                          {r.number} · {r.category} ({HK_BADGE[r.housekeeping_status].label})
-                          {r.number === res.room_number ? " · attuale" : ""}
+                          {r.number} · {m.roomCategories[r.category]} ({m.hk[r.housekeeping_status]}
+                          ){r.number === res.room_number ? m.folio.current : ""}
                         </option>
                       ))}
                     </select>
@@ -1189,7 +1149,7 @@ export function ReservationFolioModal({
 
                   <div>
                     <label className="block text-xs font-medium text-stone-700">
-                      Tariffa / notte (€)
+                      {m.folio.nightlyRate}
                     </label>
                     <input
                       type="number"
@@ -1202,7 +1162,9 @@ export function ReservationFolioModal({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-medium text-stone-700">Adulti</label>
+                    <label className="block text-xs font-medium text-stone-700">
+                      {m.folio.adults}
+                    </label>
                     <input
                       type="number"
                       min={1}
@@ -1213,7 +1175,9 @@ export function ReservationFolioModal({
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-stone-700">Bambini</label>
+                    <label className="block text-xs font-medium text-stone-700">
+                      {m.folio.children}
+                    </label>
                     <input
                       type="number"
                       min={0}
@@ -1226,13 +1190,13 @@ export function ReservationFolioModal({
 
                   <div className="sm:col-span-2">
                     <label className="block text-xs font-medium text-stone-700">
-                      Tracce / Note VIP &amp; Preferenze
+                      {m.folio.notes}
                     </label>
                     <textarea
                       rows={3}
                       value={editNotes}
                       onChange={(e) => setEditNotes(e.target.value)}
-                      placeholder="Es. VIP, camera silenziosa, culla richiesta, late check-in..."
+                      placeholder={m.folio.notesPlaceholder}
                       className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs"
                     />
                   </div>
@@ -1245,14 +1209,14 @@ export function ReservationFolioModal({
                   className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-medium text-emerald-800"
                 >
                   <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                  Modifiche al soggiorno salvate correttamente.
+                  {m.folio.staySaved}
                 </div>
               )}
 
               <div className="flex justify-end">
                 <Button type="submit" disabled={updateStayMutation.isPending}>
                   <Save className="h-4 w-4" aria-hidden="true" />
-                  Salva modifiche soggiorno
+                  {m.folio.saveStay}
                 </Button>
               </div>
             </form>
@@ -1278,6 +1242,7 @@ export function NewReservationModal({
   defaultCheckIn,
   onClose,
 }: NewReservationModalProps) {
+  const { m } = useI18n();
   const queryClient = useQueryClient();
   const todayIso = new Date().toISOString().slice(0, 10);
   const initialCi = defaultCheckIn ?? todayIso;
@@ -1316,7 +1281,6 @@ export function NewReservationModal({
         partner_name: partnerName.trim() || null,
         rate_plan: ratePlan.trim() || "BAR",
         nightly_rate: nightlyRate || null,
-        city_tax_per_night: "7.00",
         notes: notes.trim() || null,
       }),
     onSuccess: () => {
@@ -1327,7 +1291,7 @@ export function NewReservationModal({
       onClose();
     },
     onError: (err) => {
-      setErrorMsg(err instanceof ApiError ? err.detail : "Impossibile creare la prenotazione.");
+      setErrorMsg(err instanceof ApiError ? err.detail : m.newBooking.createError);
     },
   });
 
@@ -1341,17 +1305,17 @@ export function NewReservationModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Nuova Prenotazione"
+      aria-label={m.newBooking.title}
       className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/50 p-4"
     >
       <div className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-2xl border border-stone-200 bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-stone-200 bg-slate-900 px-6 py-4 text-white">
-          <h2 className="text-base font-semibold">Nuova Prenotazione</h2>
+          <h2 className="text-base font-semibold">{m.newBooking.title}</h2>
           <Button
             variant="ghost"
             size="sm"
             onClick={onClose}
-            aria-label="Chiudi"
+            aria-label={m.common.close}
             className="text-slate-300 hover:bg-slate-800 hover:text-white"
           >
             <X className="h-4 w-4" aria-hidden="true" />
@@ -1360,20 +1324,22 @@ export function NewReservationModal({
 
         <form onSubmit={handleSubmit} className="grid gap-4 p-6 sm:grid-cols-2">
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-stone-700">Nome Ospite *</label>
+            <label className="block text-xs font-medium text-stone-700">
+              {m.newBooking.guestName}
+            </label>
             <input
               type="text"
               required
-              aria-label="Nome ospite"
+              aria-label={m.newBooking.guestNameLabel}
               value={guestName}
               onChange={(e) => setGuestName(e.target.value)}
-              placeholder="Es. Marco Bellini"
+              placeholder={m.newBooking.guestNamePlaceholder}
               className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-stone-700">Email</label>
+            <label className="block text-xs font-medium text-stone-700">{m.newBooking.email}</label>
             <input
               type="email"
               value={guestEmail}
@@ -1383,7 +1349,7 @@ export function NewReservationModal({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-stone-700">Telefono</label>
+            <label className="block text-xs font-medium text-stone-700">{m.newBooking.phone}</label>
             <input
               type="text"
               value={guestPhone}
@@ -1393,7 +1359,9 @@ export function NewReservationModal({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-stone-700">Check-in *</label>
+            <label className="block text-xs font-medium text-stone-700">
+              {m.newBooking.checkIn}
+            </label>
             <input
               type="date"
               required
@@ -1404,7 +1372,9 @@ export function NewReservationModal({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-stone-700">Check-out *</label>
+            <label className="block text-xs font-medium text-stone-700">
+              {m.newBooking.checkOut}
+            </label>
             <input
               type="date"
               required
@@ -1415,9 +1385,9 @@ export function NewReservationModal({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-stone-700">Camera</label>
+            <label className="block text-xs font-medium text-stone-700">{m.newBooking.room}</label>
             <select
-              aria-label="Camera prenotazione"
+              aria-label={m.newBooking.roomLabel}
               value={roomNumber}
               onChange={(e) => {
                 const num = e.target.value;
@@ -1427,19 +1397,25 @@ export function NewReservationModal({
               }}
               className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
             >
-              <option value="">Da assegnare al check-in</option>
+              <option value="">{m.newBooking.assignAtCheckIn}</option>
               {rooms
                 .filter((r) => r.housekeeping_status !== "out_of_order")
                 .map((r) => (
                   <option key={r.id} value={r.number}>
-                    {r.number} · {r.category} (€{r.base_rate}/n)
+                    {m.newBooking.roomOption(
+                      r.number,
+                      m.roomCategories[r.category],
+                      formatEuro(r.base_rate),
+                    )}
                   </option>
                 ))}
             </select>
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-stone-700">Tariffa / notte (€)</label>
+            <label className="block text-xs font-medium text-stone-700">
+              {m.newBooking.nightlyRate}
+            </label>
             <input
               type="number"
               step="0.01"
@@ -1452,22 +1428,26 @@ export function NewReservationModal({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-stone-700">Canale</label>
+            <label className="block text-xs font-medium text-stone-700">
+              {m.newBooking.channel}
+            </label>
             <select
               value={source}
               onChange={(e) => setSource(e.target.value as ReservationSource)}
               className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-sm"
             >
-              <option value="direct">Diretto</option>
-              <option value="ota">OTA (Booking/Expedia)</option>
-              <option value="to">Tour Operator</option>
-              <option value="corporate">Corporate</option>
-              <option value="mice">MICE / Gruppi</option>
+              <option value="direct">{m.sources.direct}</option>
+              <option value="ota">{m.newBooking.sourceOta}</option>
+              <option value="to">{m.sources.to}</option>
+              <option value="corporate">{m.sources.corporate}</option>
+              <option value="mice">{m.newBooking.sourceMice}</option>
             </select>
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-stone-700">Adulti</label>
+            <label className="block text-xs font-medium text-stone-700">
+              {m.newBooking.adults}
+            </label>
             <input
               type="number"
               min={1}
@@ -1479,18 +1459,22 @@ export function NewReservationModal({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-stone-700">Partner (opzionale)</label>
+            <label className="block text-xs font-medium text-stone-700">
+              {m.newBooking.partner}
+            </label>
             <input
               type="text"
               value={partnerName}
               onChange={(e) => setPartnerName(e.target.value)}
-              placeholder="Es. Booking.com / Alpitour"
+              placeholder={m.newBooking.partnerPlaceholder}
               className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-stone-700">Piano tariffario</label>
+            <label className="block text-xs font-medium text-stone-700">
+              {m.newBooking.ratePlan}
+            </label>
             <input
               type="text"
               value={ratePlan}
@@ -1500,12 +1484,12 @@ export function NewReservationModal({
           </div>
 
           <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-stone-700">Note operative</label>
+            <label className="block text-xs font-medium text-stone-700">{m.newBooking.notes}</label>
             <input
               type="text"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Es. Late arrival, allergie, richiesta culla..."
+              placeholder={m.newBooking.notesPlaceholder}
               className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm"
             />
           </div>
@@ -1521,10 +1505,10 @@ export function NewReservationModal({
 
           <div className="flex justify-end gap-2 sm:col-span-2">
             <Button variant="outline" type="button" onClick={onClose}>
-              Annulla
+              {m.common.cancel}
             </Button>
             <Button type="submit" disabled={createMutation.isPending}>
-              Crea prenotazione
+              {m.newBooking.create}
             </Button>
           </div>
         </form>

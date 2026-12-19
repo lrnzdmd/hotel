@@ -25,7 +25,7 @@ import { LoginScreen } from "@/components/LoginScreen";
 import { ManagementInsightsView } from "@/components/ManagementInsightsView";
 import { NightAuditView } from "@/components/NightAuditView";
 import { OccupancyCalendarView } from "@/components/OccupancyCalendarView";
-import { formatRoleLabel, PropertyHeader } from "@/components/PropertySelector";
+import { PropertyHeader } from "@/components/PropertySelector";
 import { PropertySettingsView } from "@/components/PropertySettingsView";
 import { ReservationFolioModal } from "@/components/ReservationFolioModal";
 import { RevenueDashboardView } from "@/components/RevenueDashboardView";
@@ -37,6 +37,7 @@ import {
   logout,
   type ReservationResponse,
 } from "@/lib/api/client";
+import { useI18n } from "@/i18n";
 
 type WorkspaceTab =
   | "front_desk"
@@ -54,42 +55,35 @@ type NavGroup = "front_office" | "cashier_mgmt" | "copilot_sop";
 
 interface NavItem {
   id: WorkspaceTab;
-  label: string;
   group: NavGroup;
   icon: typeof Users;
   managerOnly?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { id: "front_desk", label: "Front Desk", group: "front_office", icon: Users },
-  { id: "calendar", label: "Calendario", group: "front_office", icon: CalendarDays },
-  { id: "rooms", label: "Quadro Camere", group: "front_office", icon: BedDouble },
-  { id: "night_audit", label: "Chiusura Giornata", group: "cashier_mgmt", icon: MoonStar },
-  { id: "revenue", label: "Introiti & POS", group: "cashier_mgmt", icon: TrendingUp },
+  { id: "front_desk", group: "front_office", icon: Users },
+  { id: "calendar", group: "front_office", icon: CalendarDays },
+  { id: "rooms", group: "front_office", icon: BedDouble },
+  { id: "night_audit", group: "cashier_mgmt", icon: MoonStar },
+  { id: "revenue", group: "cashier_mgmt", icon: TrendingUp },
   {
     id: "management",
-    label: "Management Insights",
     group: "cashier_mgmt",
     icon: BarChart3,
     managerOnly: true,
   },
   {
     id: "settings",
-    label: "Impostazioni Struttura",
     group: "cashier_mgmt",
     icon: Settings,
     managerOnly: true,
   },
-  { id: "copilot", label: "Desk Copilot", group: "copilot_sop", icon: Sparkles },
-  { id: "search", label: "Ricerca Istantanea", group: "copilot_sop", icon: Search },
-  { id: "documents", label: "Archivio Documenti", group: "copilot_sop", icon: FolderOpen },
+  { id: "copilot", group: "copilot_sop", icon: Sparkles },
+  { id: "search", group: "copilot_sop", icon: Search },
+  { id: "documents", group: "copilot_sop", icon: FolderOpen },
 ];
 
-const NAV_GROUPS: Array<{ id: NavGroup; title: string }> = [
-  { id: "front_office", title: "Front Office" },
-  { id: "cashier_mgmt", title: "Cassa & Direzione" },
-  { id: "copilot_sop", title: "Copilot & SOP" },
-];
+const NAV_GROUPS: NavGroup[] = ["front_office", "cashier_mgmt", "copilot_sop"];
 
 function resShortId(id: string): string {
   return id.slice(0, 8).toUpperCase();
@@ -101,6 +95,7 @@ interface GlobalOmniboxProps {
 }
 
 function GlobalReservationOmnibox({ propertyId, onOpenReservation }: GlobalOmniboxProps) {
+  const { m } = useI18n();
   const [query, setQuery] = useState("");
   const [focused, setFocused] = useState(false);
 
@@ -138,18 +133,18 @@ function GlobalReservationOmnibox({ propertyId, onOpenReservation }: GlobalOmnib
         />
         <input
           type="search"
-          aria-label="Ricerca rapida prenotazione o camera"
+          aria-label={m.app.omniboxLabel}
           value={query}
           onFocus={() => setFocused(true)}
           onBlur={() => setTimeout(() => setFocused(false), 150)}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Cerca ospite, camera o codice (Omnibox)..."
+          placeholder={m.app.omniboxPlaceholder}
           className="w-full rounded-lg border border-slate-700 bg-slate-800/90 py-1.5 pl-8 pr-7 text-xs text-white placeholder:text-slate-400 focus:border-amber-400 focus:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-400/20"
         />
         {query && (
           <button
             type="button"
-            aria-label="Svuota ricerca rapida"
+            aria-label={m.app.omniboxClear}
             onClick={() => setQuery("")}
             className="absolute right-2 text-slate-400 hover:text-white"
           >
@@ -161,12 +156,12 @@ function GlobalReservationOmnibox({ propertyId, onOpenReservation }: GlobalOmnib
       {focused && query.trim().length > 0 && (
         <div
           role="listbox"
-          aria-label="Risultati ricerca rapida"
+          aria-label={m.app.omniboxResults}
           className="absolute left-0 right-0 top-full z-40 mt-1.5 overflow-hidden rounded-xl border border-stone-200 bg-white text-stone-900 shadow-xl"
         >
           {matches.length === 0 ? (
             <p className="px-3.5 py-2.5 text-xs text-stone-500">
-              Nessun ospite trovato nei movimenti di oggi per &ldquo;{query.trim()}&rdquo;.
+              {m.app.omniboxEmpty(query.trim())}
             </p>
           ) : (
             <ul className="divide-y divide-stone-100">
@@ -190,7 +185,7 @@ function GlobalReservationOmnibox({ propertyId, onOpenReservation }: GlobalOmnib
                       </p>
                     </div>
                     <span className="shrink-0 rounded bg-slate-900 px-2 py-0.5 text-[11px] font-semibold text-white">
-                      {r.room_number ? `Cam. ${r.room_number}` : "N/A"}
+                      {r.room_number ? m.common.roomShort(r.room_number) : m.common.notAvailable}
                     </span>
                   </button>
                 </li>
@@ -204,6 +199,7 @@ function GlobalReservationOmnibox({ propertyId, onOpenReservation }: GlobalOmnib
 }
 
 export function App() {
+  const { m } = useI18n();
   const queryClient = useQueryClient();
   const [selectedPropertyId, setSelectedPropertyId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("front_desk");
@@ -229,7 +225,7 @@ export function App() {
     return (
       <main className="flex min-h-screen items-center justify-center px-6">
         <p className="text-sm text-stone-600" role="status">
-          Caricamento sessione locale...
+          {m.app.loadingSession}
         </p>
       </main>
     );
@@ -302,25 +298,25 @@ export function App() {
               <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                 <span className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-700">
                   <Star className="h-3 w-3 fill-amber-400 text-amber-500" aria-hidden="true" />
-                  {activeMembership.property.star_rating} stelle
+                  {m.app.stars(activeMembership.property.star_rating)}
                 </span>
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-800">
                   <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                  {formatRoleLabel(activeMembership.role)}
+                  {m.roles[activeMembership.role]}
                 </span>
               </div>
             </div>
 
-            <nav aria-label="Sezioni operative" className="space-y-4 p-3">
+            <nav aria-label={m.app.sectionsNav} className="space-y-4 p-3">
               {NAV_GROUPS.map((group) => {
                 const items = NAV_ITEMS.filter(
-                  (item) => item.group === group.id && (!item.managerOnly || isManager),
+                  (item) => item.group === group && (!item.managerOnly || isManager),
                 );
                 if (items.length === 0) return null;
                 return (
-                  <div key={group.id}>
+                  <div key={group}>
                     <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-stone-400">
-                      {group.title}
+                      {m.navGroups[group]}
                     </p>
                     <div className="flex flex-wrap gap-1 lg:flex-col">
                       {items.map((item) => {
@@ -343,7 +339,7 @@ export function App() {
                               }
                               aria-hidden="true"
                             />
-                            {item.label}
+                            {m.nav[item.id]}
                           </button>
                         );
                       })}
@@ -415,12 +411,8 @@ export function App() {
         <main className="mx-auto max-w-3xl px-6 py-10">
           <section className="rounded-2xl border border-stone-200 bg-white p-8 text-center shadow-sm">
             <Building2 className="mx-auto h-10 w-10 text-stone-400" aria-hidden="true" />
-            <h1 className="mt-3 text-lg font-semibold text-stone-900">
-              Nessuna struttura assegnata
-            </h1>
-            <p className="mt-1 text-sm text-stone-600">
-              Chiedi alla Direzione di abilitare il tuo account su una struttura dell&apos;hotel.
-            </p>
+            <h1 className="mt-3 text-lg font-semibold text-stone-900">{m.app.noPropertyTitle}</h1>
+            <p className="mt-1 text-sm text-stone-600">{m.app.noPropertyText}</p>
           </section>
         </main>
       )}

@@ -9,23 +9,7 @@ import {
   type Role,
   searchDocuments,
 } from "@/lib/api/client";
-
-export const CATEGORY_LABELS: Record<DocumentCategory, string> = {
-  sop: "SOP Front Desk",
-  night_audit: "Night Audit",
-  emergency: "Emergenze",
-  contract_to: "Contratto TO",
-  contract_corporate: "Corporate",
-  contract_mice: "MICE / Gruppi",
-  compliance: "Compliance",
-  supplier: "Fornitori",
-};
-
-const QUICK_SUGGESTIONS: Record<Role, string[]> = {
-  front_desk: ["Cambio camera", "Night Audit chiusura POS", "Tassa di soggiorno esenzioni"],
-  back_office: ["Penali cancellazione TO", "Release date allotment", "Cambio camera"],
-  manager: ["Penali cancellazione TO", "Night Audit chiusura POS", "Accordi fornitori"],
-};
+import { useI18n } from "@/i18n";
 
 interface InstantSearchViewProps {
   propertyId: string;
@@ -33,6 +17,7 @@ interface InstantSearchViewProps {
 }
 
 export function InstantSearchView({ propertyId, role }: InstantSearchViewProps) {
+  const { m } = useI18n();
   const [inputQuery, setInputQuery] = useState("");
   const [submittedQuery, setSubmittedQuery] = useState("");
   const [category, setCategory] = useState<DocumentCategory | "">("");
@@ -63,15 +48,15 @@ export function InstantSearchView({ propertyId, role }: InstantSearchViewProps) 
   }
 
   const categoryChips: Array<{ value: DocumentCategory | ""; label: string }> = [
-    { value: "", label: "Tutti i documenti" },
-    { value: "sop", label: "SOP Turno" },
-    { value: "night_audit", label: "Night Audit" },
-    { value: "emergency", label: "Emergenze" },
+    { value: "", label: m.search.allDocs },
+    { value: "sop", label: m.search.chipSop },
+    { value: "night_audit", label: m.search.chipNightAudit },
+    { value: "emergency", label: m.search.chipEmergency },
     ...(role !== "front_desk"
       ? ([
-          { value: "contract_to", label: "Contratti TO" },
-          { value: "contract_corporate", label: "Corporate" },
-          { value: "contract_mice", label: "MICE" },
+          { value: "contract_to", label: m.search.chipContractTo },
+          { value: "contract_corporate", label: m.search.chipCorporate },
+          { value: "contract_mice", label: m.search.chipMice },
         ] as const)
       : []),
   ];
@@ -79,11 +64,8 @@ export function InstantSearchView({ propertyId, role }: InstantSearchViewProps) 
   return (
     <section className="space-y-6">
       <div className="rounded-2xl border border-stone-200 bg-white p-6 shadow-sm">
-        <h2 className="text-lg font-semibold text-stone-900">Ricerca Istantanea nei Documenti</h2>
-        <p className="mt-1 text-sm text-stone-600">
-          Trova subito procedure SOP, codici operativi o clausole contrattuali con riferimento
-          diretto alla pagina.
-        </p>
+        <h2 className="text-lg font-semibold text-stone-900">{m.search.title}</h2>
+        <p className="mt-1 text-sm text-stone-600">{m.search.intro}</p>
 
         <form className="mt-4 flex flex-col gap-3 sm:flex-row" onSubmit={handleSubmit}>
           <div className="relative flex-1">
@@ -93,15 +75,15 @@ export function InstantSearchView({ propertyId, role }: InstantSearchViewProps) 
             />
             <input
               type="search"
-              aria-label="Cerca nei documenti della struttura"
+              aria-label={m.search.inputLabel}
               value={inputQuery}
               onChange={(e) => setInputQuery(e.target.value)}
-              placeholder="Es. chiusura POS, penale cancellazione Alpitour, tassa soggiorno..."
+              placeholder={m.search.placeholder}
               className="w-full rounded-xl border border-stone-300 bg-white py-3 pl-11 pr-4 text-base text-stone-900 placeholder:text-stone-400 focus:border-stone-900 focus:outline-none focus:ring-2 focus:ring-stone-900/15"
             />
           </div>
           <Button type="submit" size="lg" disabled={inputQuery.trim().length < 2}>
-            Cerca
+            {m.search.submit}
           </Button>
         </form>
 
@@ -132,14 +114,14 @@ export function InstantSearchView({ propertyId, role }: InstantSearchViewProps) 
                 onChange={(e) => setIncludeExpired(e.target.checked)}
                 className="h-4 w-4 rounded border-stone-300 text-stone-900 focus:ring-stone-900"
               />
-              Includi contratti scaduti
+              {m.search.includeExpired}
             </label>
           )}
         </div>
 
         <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-stone-100 pt-3">
-          <span className="text-xs text-stone-500">Ricerche frequenti:</span>
-          {QUICK_SUGGESTIONS[role].map((suggestion) => (
+          <span className="text-xs text-stone-500">{m.search.frequent}</span>
+          {m.search.suggestions[role].map((suggestion) => (
             <button
               key={suggestion}
               type="button"
@@ -154,7 +136,7 @@ export function InstantSearchView({ propertyId, role }: InstantSearchViewProps) 
 
       {searchQuery.isFetching && (
         <p className="text-sm text-stone-600" role="status">
-          Ricerca nei documenti della struttura...
+          {m.search.searching}
         </p>
       )}
 
@@ -163,18 +145,14 @@ export function InstantSearchView({ propertyId, role }: InstantSearchViewProps) 
           role="alert"
           className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"
         >
-          Errore durante la ricerca. Riprova tra qualche secondo.
+          {m.search.error}
         </div>
       )}
 
       {searchQuery.isSuccess && (
         <div className="space-y-3">
           <div className="flex items-center justify-between text-xs text-stone-500">
-            <span>
-              {searchQuery.data.total}{" "}
-              {searchQuery.data.total === 1 ? "risultato trovato" : "risultati trovati"} per &ldquo;
-              {searchQuery.data.query}&rdquo;
-            </span>
+            <span>{m.search.results(searchQuery.data.total, searchQuery.data.query)}</span>
             <span className="inline-flex items-center gap-1">
               <Clock className="h-3.5 w-3.5" aria-hidden="true" />
               {searchQuery.data.latency_ms} ms
@@ -184,12 +162,8 @@ export function InstantSearchView({ propertyId, role }: InstantSearchViewProps) 
           {searchQuery.data.results.length === 0 ? (
             <div className="rounded-2xl border border-stone-200 bg-white p-8 text-center">
               <FileText className="mx-auto h-8 w-8 text-stone-400" aria-hidden="true" />
-              <p className="mt-2 text-sm font-medium text-stone-800">
-                Nessun riferimento trovato nei documenti attivi della struttura.
-              </p>
-              <p className="mt-1 text-xs text-stone-500">
-                Prova con parole chiave diverse o verifica nell&apos;Archivio Documenti.
-              </p>
+              <p className="mt-2 text-sm font-medium text-stone-800">{m.search.noResults}</p>
+              <p className="mt-1 text-xs text-stone-500">{m.search.noResultsHint}</p>
             </div>
           ) : (
             <ul className="space-y-3">
@@ -205,7 +179,7 @@ export function InstantSearchView({ propertyId, role }: InstantSearchViewProps) 
                           {hit.document_title}
                         </h3>
                         <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-xs font-medium text-stone-700">
-                          {CATEGORY_LABELS[hit.category]}
+                          {m.docCategories[hit.category]}
                         </span>
                         {hit.partner_name && (
                           <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-800">
@@ -215,12 +189,12 @@ export function InstantSearchView({ propertyId, role }: InstantSearchViewProps) 
                         {hit.is_expired && (
                           <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-900">
                             <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                            Contratto scaduto ({hit.valid_to})
+                            {m.search.expiredContract(hit.valid_to ?? "")}
                           </span>
                         )}
                       </div>
                       <p className="mt-1 text-xs text-stone-500">
-                        [{hit.filename} · p. {hit.page_number}]
+                        [{hit.filename} · {m.search.page(hit.page_number)}]
                       </p>
                     </div>
 
@@ -231,7 +205,7 @@ export function InstantSearchView({ propertyId, role }: InstantSearchViewProps) 
                       className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 bg-white px-3 py-1.5 text-xs font-medium text-stone-900 hover:bg-stone-100"
                     >
                       <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                      Apri documento (p. {hit.page_number})
+                      {m.search.openDoc(hit.page_number)}
                     </a>
                   </div>
 
