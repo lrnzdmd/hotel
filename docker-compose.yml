@@ -62,7 +62,7 @@ services:
       - "--port"
       - "8082"
       - "--ctx-size"
-      - "${LLAMA_CHAT_CTX_SIZE:-8192}"
+      - "${LLAMA_CHAT_CTX_SIZE:-16384}"
       - "--jinja"
 
   backend:

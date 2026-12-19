@@ -282,6 +282,7 @@ class PMSAdapter(Protocol):
         city_tax_per_night: Decimal = Decimal("7.00"),
         notes: str | None = None,
         actor_user_id: UUID | None = None,
+        auto_commit: bool = True,
     ) -> ReservationDTO: ...
 
     async def update_reservation(
@@ -303,6 +304,7 @@ class PMSAdapter(Protocol):
         nightly_rate: Decimal | None = None,
         notes: str | None = None,
         status: ReservationStatus | None = None,
+        auto_commit: bool = True,
     ) -> ReservationDTO: ...
 
     async def check_in_reservation(
@@ -312,6 +314,7 @@ class PMSAdapter(Protocol):
         *,
         actor_user_id: UUID,
         room_number: str | None = None,
+        auto_commit: bool = True,
     ) -> ReservationDTO: ...
 
     async def check_out_reservation(
@@ -320,6 +323,7 @@ class PMSAdapter(Protocol):
         reservation_id: UUID,
         *,
         actor_user_id: UUID,
+        auto_commit: bool = True,
     ) -> ReservationDTO: ...
 
     async def get_reservation_folio(
@@ -340,6 +344,7 @@ class PMSAdapter(Protocol):
         payment_method: PaymentMethod | None = None,
         card_brand: CardBrand | None = None,
         actor_user_id: UUID | None = None,
+        auto_commit: bool = True,
     ) -> FolioTransactionDTO: ...
 
     async def get_revenue_summary(
@@ -388,6 +393,7 @@ class PMSAdapter(Protocol):
         *,
         room_id: UUID,
         status: HousekeepingStatus,
+        auto_commit: bool = True,
     ) -> RoomDTO: ...
 
     async def update_ticket_status(
@@ -396,4 +402,5 @@ class PMSAdapter(Protocol):
         *,
         ticket_id: UUID,
         status: TicketStatus,
+        auto_commit: bool = True,
     ) -> TicketDTO: ...

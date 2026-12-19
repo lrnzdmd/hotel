@@ -24,6 +24,7 @@ export type ChatStreamRequest = components["schemas"]["ChatStreamRequest"];
 export type CitationResponse = components["schemas"]["CitationResponse"];
 export type ActionProposalResponse = components["schemas"]["ActionProposalResponse"];
 export type ActionProposalStatus = components["schemas"]["ActionProposalStatus"];
+export type ActionType = components["schemas"]["ActionType"];
 export type AnalyticsOverviewResponse = components["schemas"]["AnalyticsOverviewResponse"];
 export type AuditLogResponse = components["schemas"]["AuditLogResponse"];
 export type AuditEventItem = components["schemas"]["AuditEventItem"];

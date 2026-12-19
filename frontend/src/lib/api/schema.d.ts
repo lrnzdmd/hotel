@@ -766,7 +766,7 @@ export interface components {
          * ActionType
          * @enum {string}
          */
-        ActionType: "move_guest_room" | "create_ticket" | "request_upgrade_approval";
+        ActionType: "move_guest_room" | "create_ticket" | "request_upgrade_approval" | "check_in" | "check_out" | "create_reservation" | "update_reservation" | "cancel_reservation" | "mark_no_show" | "late_checkout" | "post_folio_charge" | "record_payment" | "update_housekeeping" | "update_ticket_status";
         /** AnalyticsOverviewResponse */
         AnalyticsOverviewResponse: {
             /** Period Days */

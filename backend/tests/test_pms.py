@@ -498,3 +498,93 @@ async def test_front_desk_calendar_folio_and_revenue_endpoints(
         assert (
             await client.get(f"/api/properties/{sole.id}/pms/revenue/summary")
         ).status_code == 404
+
+
+async def test_same_day_turnover_requires_departing_guest_check_out(
+    db_session: AsyncSession,
+) -> None:
+    """Regression: an arrival could be checked in while the departing guest was still in."""
+    hotel = Property(name="Turnover Hotel", code="TURN", star_rating=3)
+    db_session.add(hotel)
+    await db_session.flush()
+    for number in ("11", "12", "13"):
+        db_session.add(
+            Room(
+                property_id=hotel.id,
+                number=number,
+                floor=1,
+                category=RoomCategory.STANDARD.value,
+                housekeeping_status=HousekeepingStatus.CLEAN.value,
+                base_rate=Decimal("100.00"),
+            )
+        )
+    await db_session.commit()
+    actor = await create_user_with_membership(
+        db_session,
+        email="turnover@test.it",
+        full_name="Turnover Desk",
+        memberships=[(hotel, Role.FRONT_DESK, "front_desk")],
+    )
+    pms = MiniPMSAdapter(db_session)
+    today = date.today()
+
+    departing = await pms.create_reservation(
+        hotel.id,
+        guest_name="Elena Partenza",
+        check_in=today - timedelta(days=2),
+        check_out=today,
+        room_number="11",
+    )
+    await pms.check_in_reservation(hotel.id, departing.id, actor_user_id=actor.id)
+    arriving = await pms.create_reservation(  # same room, same day: a valid booking
+        hotel.id,
+        guest_name="Hans Arrivo",
+        check_in=today,
+        check_out=today + timedelta(days=2),
+        room_number="11",
+    )
+    # Room 13: a guest departing today; room 12: a guest who arrived today.
+    departing_13 = await pms.create_reservation(
+        hotel.id,
+        guest_name="Paola Uscita",
+        check_in=today - timedelta(days=1),
+        check_out=today,
+        room_number="13",
+    )
+    await pms.check_in_reservation(hotel.id, departing_13.id, actor_user_id=actor.id)
+    other = await pms.create_reservation(
+        hotel.id,
+        guest_name="Luca Altro",
+        check_in=today,
+        check_out=today + timedelta(days=1),
+        room_number="12",
+    )
+    await pms.check_in_reservation(hotel.id, other.id, actor_user_id=actor.id)
+
+    # Room 11 is not "ready now" while Elena is still in house...
+    ready = await pms.find_available_rooms(
+        hotel.id, check_in=today, check_out=today + timedelta(days=2), only_clean=True
+    )
+    assert "11" not in {r.number for r in ready}
+    # ...so neither the arrival's check-in nor moving an in-house guest there is allowed.
+    with pytest.raises(PMSConflictError, match="still occupied by Elena Partenza"):
+        await pms.check_in_reservation(hotel.id, arriving.id, actor_user_id=actor.id)
+    # Dates do not overlap (13 frees up today), but Paola has not checked out yet.
+    with pytest.raises(PMSConflictError, match="still occupied by Paola Uscita"):
+        await pms.move_guest_room(
+            hotel.id,
+            reservation_id=other.id,
+            target_room_number="13",
+            reason="test",
+            actor_user_id=actor.id,
+        )
+
+    # After check-out and cleaning, the arrival checks in normally.
+    await pms.check_out_reservation(hotel.id, departing.id, actor_user_id=actor.id)
+    room_11 = await pms.get_room_and_reservation(hotel.id, "11")
+    await pms.update_room_housekeeping(
+        hotel.id, room_id=room_11.id, status=HousekeepingStatus.CLEAN
+    )
+    checked_in = await pms.check_in_reservation(hotel.id, arriving.id, actor_user_id=actor.id)
+    assert checked_in.status == ReservationStatus.CHECKED_IN
+    assert checked_in.room_number == "11"

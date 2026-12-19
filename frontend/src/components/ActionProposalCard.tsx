@@ -1,9 +1,21 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRightLeft,
+  CalendarCog,
+  CalendarPlus,
+  CalendarX,
   CheckCircle2,
+  ClipboardCheck,
+  Clock,
+  CreditCard,
   Crown,
+  LogIn,
+  LogOut,
+  type LucideIcon,
+  Receipt,
   ShieldAlert,
+  Sparkles,
+  UserX,
   Wrench,
   XCircle,
 } from "lucide-react";
@@ -13,6 +25,7 @@ import { Button } from "@/components/ui/button";
 import {
   type ActionProposalResponse,
   type ActionProposalStatus,
+  type ActionType,
   ApiError,
   confirmActionProposal,
   rejectActionProposal,
@@ -25,6 +38,27 @@ const STATUS_META: Record<ActionProposalStatus, { label: string; badge: string }
   executed: { label: "Eseguita", badge: "bg-emerald-100 text-emerald-900" },
   rejected: { label: "Annullata", badge: "bg-stone-200 text-stone-700" },
   expired: { label: "Scaduta", badge: "bg-stone-200 text-stone-700" },
+};
+
+const ACTION_META: Record<ActionType, { label: string; icon: LucideIcon; iconClass?: string }> = {
+  move_guest_room: { label: "Cambio Camera PMS", icon: ArrowRightLeft },
+  request_upgrade_approval: {
+    label: "Richiesta Upgrade Direzione",
+    icon: Crown,
+    iconClass: "text-purple-700",
+  },
+  create_ticket: { label: "Segnalazione Reparto", icon: Wrench },
+  check_in: { label: "Check-in", icon: LogIn },
+  check_out: { label: "Check-out", icon: LogOut },
+  create_reservation: { label: "Nuova Prenotazione", icon: CalendarPlus },
+  update_reservation: { label: "Modifica Prenotazione", icon: CalendarCog },
+  cancel_reservation: { label: "Cancellazione Prenotazione", icon: CalendarX },
+  mark_no_show: { label: "No Show", icon: UserX },
+  late_checkout: { label: "Late Check-out", icon: Clock },
+  post_folio_charge: { label: "Addebito sul Conto", icon: Receipt },
+  record_payment: { label: "Incasso", icon: CreditCard },
+  update_housekeeping: { label: "Stato Pulizia Camere", icon: Sparkles },
+  update_ticket_status: { label: "Aggiornamento Segnalazione", icon: ClipboardCheck },
 };
 
 interface ActionProposalCardProps {
@@ -44,8 +78,9 @@ export function ActionProposalCard({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const invalidatePms = () => {
-    void queryClient.invalidateQueries({ queryKey: ["pms", "rooms", propertyId] });
-    void queryClient.invalidateQueries({ queryKey: ["pms", "tickets", propertyId] });
+    // Copilot actions can touch rooms, reservations, folios, tickets and KPIs alike.
+    void queryClient.invalidateQueries({ queryKey: ["pms"] });
+    void queryClient.invalidateQueries({ queryKey: ["actions"] });
   };
 
   const confirmMutation = useMutation({
@@ -74,6 +109,8 @@ export function ActionProposalCard({
   });
 
   const statusMeta = STATUS_META[proposal.status];
+  const actionMeta = ACTION_META[proposal.action_type];
+  const ActionIcon = actionMeta.icon;
   const isBusy = confirmMutation.isPending || rejectMutation.isPending;
 
   const canConfirm =
@@ -85,20 +122,11 @@ export function ActionProposalCard({
     <div className="rounded-xl border border-stone-200 bg-stone-50 p-4 shadow-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs font-semibold text-stone-800">
-          {proposal.action_type === "create_ticket" && (
-            <Wrench className="h-4 w-4 text-stone-700" aria-hidden="true" />
-          )}
-          {proposal.action_type === "move_guest_room" && (
-            <ArrowRightLeft className="h-4 w-4 text-stone-700" aria-hidden="true" />
-          )}
-          {proposal.action_type === "request_upgrade_approval" && (
-            <Crown className="h-4 w-4 text-purple-700" aria-hidden="true" />
-          )}
-          <span>
-            {proposal.action_type === "create_ticket" && "Segnalazione Reparto"}
-            {proposal.action_type === "move_guest_room" && "Cambio Camera PMS"}
-            {proposal.action_type === "request_upgrade_approval" && "Richiesta Upgrade Direzione"}
-          </span>
+          <ActionIcon
+            className={`h-4 w-4 ${actionMeta.iconClass ?? "text-stone-700"}`}
+            aria-hidden="true"
+          />
+          <span>{actionMeta.label}</span>
         </div>
 
         <span className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${statusMeta.badge}`}>
@@ -112,8 +140,10 @@ export function ActionProposalCard({
         <div className="mt-3 flex items-center gap-2 rounded-lg border border-purple-200 bg-purple-50 px-3 py-2 text-xs text-purple-900">
           <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
           <span>
-            In attesa di approvazione della Direzione (Manager) perché comporta un upgrade di
-            categoria.
+            In attesa di approvazione della Direzione (Manager)
+            {proposal.action_type === "request_upgrade_approval"
+              ? " perché comporta un upgrade di categoria."
+              : " perché applica una tariffa scontata."}
           </span>
         </div>
       )}

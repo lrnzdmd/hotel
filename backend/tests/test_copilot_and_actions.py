@@ -435,3 +435,129 @@ async def test_anti_hallucination_unanswered_and_role_acl_in_chat(
             .all()
         )
         assert len(saved) == 1
+
+
+async def test_room_move_resolves_guest_without_exact_reservation_id(
+    app: FastAPI,
+    make_client: Callable[[], AsyncClient],
+    db_session: AsyncSession,
+) -> None:
+    """Regression: local LLMs mangle UUIDs / room formats; the move must still be proposed."""
+    aurora, _sole, res_mario = await _seed_aurora_and_sole(db_session)
+    tool_outputs: list[str] = []
+
+    def scripted(messages: list[dict[str, Any]], turn: int) -> LLMCompletion:
+        if turn > 0:
+            tool_outputs.append(messages[-1]["content"])
+        calls = [
+            # Hallucinated id + "camera 203" + integer target room.
+            {
+                "reservation_id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+                "from_room": "camera 203",
+                "target_room": 305,
+                "reason": "Rumore",
+            },
+            # Wrong guest for the room: must be refused with who is really there.
+            {"from_room": "203", "guest_name": "Luca Bianchi", "target_room": "305"},
+            # Only the guest name (case/accent-insensitive).
+            {"guest_name": "rossi", "target_room": "305"},
+            # Non-existent target: the error must list the free rooms to retry with.
+            {"from_room": "203", "target_room": "209"},
+            # No target at all: first free+clean room of the same category is picked.
+            {"from_room": "203"},
+        ]
+        if turn < len(calls):
+            return LLMCompletion(
+                content="",
+                tool_calls=[
+                    LLMToolCall(id=f"c{turn}", name="propose_room_move", arguments=calls[turn])
+                ],
+            )
+        return LLMCompletion(content="Clicca Conferma sulla scheda.")
+
+    app.dependency_overrides[get_chat_llm_client] = lambda: ScriptedLLMClient(scripted)
+    async with make_client() as desk_client:
+        desk_csrf = await login_client(desk_client, email="desk@aurora.it")
+        sse_resp = await desk_client.post(
+            f"/api/properties/{aurora.id}/chat/stream",
+            json={"message": "Sposta Mario Rossi dalla 203 alla 305"},
+            headers={"X-CSRF-Token": desk_csrf},
+        )
+    assert sse_resp.status_code == 200
+    events = _parse_sse(sse_resp.text)
+    proposals = [data["proposal"] for name, data in events if name == "action_proposal"]
+
+    assert len(proposals) == 3
+    for prop in proposals:
+        assert prop["payload"]["reservation_id"] == str(res_mario.id)
+        assert prop["payload"]["from_room"] == "203"
+        assert prop["payload"]["target_room"] == "305"
+    assert "Luca Bianchi" in tool_outputs[1]
+    assert "Mario Rossi" in tool_outputs[1]
+    assert "209" in tool_outputs[3]
+    assert "305" in tool_outputs[3]
+
+
+async def test_get_room_and_reservation_ignores_stale_past_reservation(
+    db_session: AsyncSession,
+) -> None:
+    """Room lookup must match the Room Board: a stale past booking can't hide today's guest."""
+    from app.services.pms.mini_pms import MiniPMSAdapter
+
+    aurora, _sole, res_mario = await _seed_aurora_and_sole(db_session)
+    res_mario.status = ReservationStatus.CONFIRMED.value
+    db_session.add(
+        Reservation(
+            property_id=aurora.id,
+            guest_name="Ospite Vecchio",
+            room_id=res_mario.room_id,
+            check_in=date.today() - timedelta(days=10),
+            check_out=date.today() - timedelta(days=7),
+            source=ReservationSource.DIRECT.value,
+            rate_plan="BB_FLEX",
+            status=ReservationStatus.CONFIRMED.value,
+        )
+    )
+    await db_session.commit()
+
+    room = await MiniPMSAdapter(db_session).get_room_and_reservation(aurora.id, "203")
+    assert room.active_reservation is not None
+    assert room.active_reservation.guest_name == "Mario Rossi"
+
+
+async def test_room_lookup_accepts_guest_name(
+    app: FastAPI,
+    make_client: Callable[[], AsyncClient],
+    db_session: AsyncSession,
+) -> None:
+    """Regression: the model often puts the guest's surname where a room number is expected."""
+    aurora, _sole, _res_mario = await _seed_aurora_and_sole(db_session)
+    tool_outputs: list[str] = []
+
+    def scripted(messages: list[dict[str, Any]], turn: int) -> LLMCompletion:
+        if turn == 0:
+            return LLMCompletion(
+                content="",
+                tool_calls=[
+                    LLMToolCall(
+                        id="lookup",
+                        name="get_room_and_reservation",
+                        arguments={"room_number": "Rossi"},
+                    )
+                ],
+            )
+        tool_outputs.append(messages[-1]["content"])
+        return LLMCompletion(content="Mario Rossi è in camera 203.")
+
+    app.dependency_overrides[get_chat_llm_client] = lambda: ScriptedLLMClient(scripted)
+    async with make_client() as desk_client:
+        desk_csrf = await login_client(desk_client, email="desk@aurora.it")
+        sse_resp = await desk_client.post(
+            f"/api/properties/{aurora.id}/chat/stream",
+            json={"message": "In che camera è Rossi?"},
+            headers={"X-CSRF-Token": desk_csrf},
+        )
+    assert sse_resp.status_code == 200
+    lookup = json.loads(tool_outputs[0])
+    assert lookup["guest_matches"][0]["room"] == "203"
+    assert lookup["guest_matches"][0]["guest_name"] == "Mario Rossi"

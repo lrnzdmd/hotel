@@ -119,6 +119,17 @@ class ActionType(StrEnum):
     MOVE_GUEST_ROOM = "move_guest_room"
     CREATE_TICKET = "create_ticket"
     REQUEST_UPGRADE_APPROVAL = "request_upgrade_approval"
+    CHECK_IN = "check_in"
+    CHECK_OUT = "check_out"
+    CREATE_RESERVATION = "create_reservation"
+    UPDATE_RESERVATION = "update_reservation"
+    CANCEL_RESERVATION = "cancel_reservation"
+    MARK_NO_SHOW = "mark_no_show"
+    LATE_CHECKOUT = "late_checkout"
+    POST_FOLIO_CHARGE = "post_folio_charge"
+    RECORD_PAYMENT = "record_payment"
+    UPDATE_HOUSEKEEPING = "update_housekeeping"
+    UPDATE_TICKET_STATUS = "update_ticket_status"
 
 
 class ActionProposalStatus(StrEnum):
