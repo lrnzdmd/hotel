@@ -261,9 +261,35 @@ class MiniPMSAdapter:
         )
         if exclude_reservation_id is not None:
             stmt = stmt.where(Reservation.id != exclude_reservation_id)
-        if (await self._db.execute(stmt)).scalar_one_or_none() is not None:
+        # .first(): several bookings may overlap; any one of them is a conflict.
+        if (await self._db.execute(stmt)).scalars().first() is not None:
             raise PMSConflictError(
                 f"Room {room_number} is already occupied or reserved for those dates"
+            )
+
+    async def _assert_room_not_physically_occupied(
+        self,
+        property_id: UUID,
+        *,
+        room_id: UUID,
+        room_number: str,
+        exclude_reservation_id: UUID,
+    ) -> None:
+        """Block putting a guest into a room another guest has not checked out of yet.
+
+        Date overlap alone is not enough: a departure and an arrival on the same day do not
+        overlap, but the arriving guest cannot enter until the departing one has checked out.
+        """
+        stmt = select(Reservation.guest_name).where(
+            Reservation.property_id == property_id,
+            Reservation.room_id == room_id,
+            Reservation.status == ReservationStatus.CHECKED_IN.value,
+            Reservation.id != exclude_reservation_id,
+        )
+        occupant = (await self._db.execute(stmt)).scalars().first()
+        if occupant is not None:
+            raise PMSConflictError(
+                f"Room {room_number} is still occupied by {occupant} (not checked out yet)"
             )
 
     async def list_rooms(self, property_id: UUID, *, as_of: date | None = None) -> list[RoomDTO]:
@@ -325,6 +351,10 @@ class MiniPMSAdapter:
         if room is None:
             raise PMSNotFoundError(f"Room {normalized} not found")
 
+        # Same "who is in this room today" semantics as `list_rooms` (Room Board):
+        # a checked-in guest always wins, otherwise the stay covering today.
+        # Stale past or future-only reservations must not shadow the current guest.
+        today = date.today()
         res_stmt = (
             select(Reservation)
             .where(
@@ -335,13 +365,11 @@ class MiniPMSAdapter:
             .order_by(Reservation.check_in.asc())
         )
         candidates = (await self._db.execute(res_stmt)).scalars().all()
-        active_res: Reservation | None = None
-        for cand in candidates:
-            if cand.status == ReservationStatus.CHECKED_IN.value:
-                active_res = cand
-                break
-        if active_res is None and candidates:
-            active_res = candidates[0]
+        active_res: Reservation | None = next(
+            (c for c in candidates if c.status == ReservationStatus.CHECKED_IN.value), None
+        )
+        if active_res is None:
+            active_res = next((c for c in candidates if c.check_in <= today < c.check_out), None)
 
         ticket_counts = await self._open_ticket_counts(property_id)
         totals = (
@@ -390,6 +418,19 @@ class MiniPMSAdapter:
             busy_stmt = busy_stmt.where(Reservation.id != exclude_reservation_id)
 
         busy_room_ids = {rid for rid in (await self._db.execute(busy_stmt)).scalars().all() if rid}
+        if only_clean:
+            # "Clean" rooms are offered for immediate use: a guest still in house (departing
+            # today, not yet checked out) makes the room unusable right now.
+            in_house_stmt = select(Reservation.room_id).where(
+                Reservation.property_id == property_id,
+                Reservation.room_id.is_not(None),
+                Reservation.status == ReservationStatus.CHECKED_IN.value,
+            )
+            if exclude_reservation_id is not None:
+                in_house_stmt = in_house_stmt.where(Reservation.id != exclude_reservation_id)
+            busy_room_ids |= {
+                rid for rid in (await self._db.execute(in_house_stmt)).scalars().all() if rid
+            }
 
         room_stmt = select(Room).where(
             Room.property_id == property_id,
@@ -615,6 +656,7 @@ class MiniPMSAdapter:
         city_tax_per_night: Decimal = Decimal("7.00"),
         notes: str | None = None,
         actor_user_id: UUID | None = None,
+        auto_commit: bool = True,
     ) -> ReservationDTO:
         if check_out <= check_in:
             raise PMSConflictError("check_out must be after check_in")
@@ -733,7 +775,9 @@ class MiniPMSAdapter:
                 )
             )
 
-        await self._db.commit()
+        await self._db.flush()
+        if auto_commit:
+            await self._db.commit()
         await self._db.refresh(res)
         return _to_reservation_dto(
             res,
@@ -760,6 +804,7 @@ class MiniPMSAdapter:
         nightly_rate: Decimal | None = None,
         notes: str | None = None,
         status: ReservationStatus | None = None,
+        auto_commit: bool = True,
     ) -> ReservationDTO:
         res = (
             await self._db.execute(
@@ -832,7 +877,9 @@ class MiniPMSAdapter:
         if status is not None:
             res.status = status.value
 
-        await self._db.commit()
+        await self._db.flush()
+        if auto_commit:
+            await self._db.commit()
         await self._db.refresh(res)
         totals = await self._folio_totals_by_reservation(property_id, [res.id])
         return _to_reservation_dto(
@@ -848,6 +895,7 @@ class MiniPMSAdapter:
         *,
         actor_user_id: UUID,
         room_number: str | None = None,
+        auto_commit: bool = True,
     ) -> ReservationDTO:
         res = (
             await self._db.execute(
@@ -896,6 +944,13 @@ class MiniPMSAdapter:
                 f"Room {room.number} is not ready for check-in (status: {room.housekeeping_status})"
             )
 
+        await self._assert_room_not_physically_occupied(
+            property_id,
+            room_id=room.id,
+            room_number=room.number,
+            exclude_reservation_id=res.id,
+        )
+
         await self._assert_room_available(
             property_id,
             room_id=room.id,
@@ -919,7 +974,9 @@ class MiniPMSAdapter:
             )
         )
 
-        await self._db.commit()
+        await self._db.flush()
+        if auto_commit:
+            await self._db.commit()
         await self._db.refresh(res)
         totals = await self._folio_totals_by_reservation(property_id, [res.id])
         return _to_reservation_dto(res, room.number, totals.get(res.id))
@@ -930,6 +987,7 @@ class MiniPMSAdapter:
         reservation_id: UUID,
         *,
         actor_user_id: UUID,
+        auto_commit: bool = True,
     ) -> ReservationDTO:
         res = (
             await self._db.execute(
@@ -987,7 +1045,9 @@ class MiniPMSAdapter:
             )
         )
 
-        await self._db.commit()
+        await self._db.flush()
+        if auto_commit:
+            await self._db.commit()
         await self._db.refresh(res)
         totals = await self._folio_totals_by_reservation(property_id, [res.id])
         return _to_reservation_dto(res, room.number if room else None, totals.get(res.id))
@@ -1036,6 +1096,7 @@ class MiniPMSAdapter:
         payment_method: PaymentMethod | None = None,
         card_brand: CardBrand | None = None,
         actor_user_id: UUID | None = None,
+        auto_commit: bool = True,
     ) -> FolioTransactionDTO:
         if amount <= 0:
             raise PMSConflictError("Transaction amount must be positive")
@@ -1100,7 +1161,9 @@ class MiniPMSAdapter:
                 )
             )
 
-        await self._db.commit()
+        await self._db.flush()
+        if auto_commit:
+            await self._db.commit()
         await self._db.refresh(entry)
         return _to_folio_dto(entry)
 
@@ -1434,6 +1497,13 @@ class MiniPMSAdapter:
             check_out=reservation.check_out,
             exclude_reservation_id=reservation.id,
         )
+        if reservation.status == ReservationStatus.CHECKED_IN.value:
+            await self._assert_room_not_physically_occupied(
+                property_id,
+                room_id=target_room.id,
+                room_number=target_room.number,
+                exclude_reservation_id=reservation.id,
+            )
 
         upgrade = (
             is_room_upgrade(RoomCategory(source_room.category), RoomCategory(target_room.category))
@@ -1534,6 +1604,7 @@ class MiniPMSAdapter:
         *,
         room_id: UUID,
         status: HousekeepingStatus,
+        auto_commit: bool = True,
     ) -> RoomDTO:
         room = (
             await self._db.execute(
@@ -1544,7 +1615,9 @@ class MiniPMSAdapter:
             raise PMSNotFoundError("Room not found")
 
         room.housekeeping_status = status.value
-        await self._db.commit()
+        await self._db.flush()
+        if auto_commit:
+            await self._db.commit()
         return await self.get_room_and_reservation(property_id, room.number)
 
     async def update_ticket_status(
@@ -1553,6 +1626,7 @@ class MiniPMSAdapter:
         *,
         ticket_id: UUID,
         status: TicketStatus,
+        auto_commit: bool = True,
     ) -> TicketDTO:
         ticket = (
             await self._db.execute(
@@ -1568,6 +1642,8 @@ class MiniPMSAdapter:
             raise PMSNotFoundError("Service ticket not found")
 
         ticket.status = status.value
-        await self._db.commit()
+        await self._db.flush()
+        if auto_commit:
+            await self._db.commit()
         await self._db.refresh(ticket)
         return _to_ticket_dto(ticket, ticket.room.number)

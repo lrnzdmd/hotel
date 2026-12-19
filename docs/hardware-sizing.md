@@ -29,7 +29,7 @@ Ideale per **hotel 4–5 stelle ad alta affluenza o gruppi multi-struttura (2–
 | Componente | Modello / Configurazione | VRAM / RAM Stimata |
 |---|---|---|
 | `llama-embed` | `bge-m3-q8_0.gguf` | ~1.0 GB |
-| `llama-chat` | Modello **7B–8B `Q4_K_M`** con `--jinja` Tool Calling (es. Qwen 2.5 7B Instruct o Llama 3.1 8B Instruct) | ~5.0–6.0 GB + KV cache (`--ctx-size 8192`) |
+| `llama-chat` | Modello **7B–8B `Q4_K_M`** con `--jinja` Tool Calling (es. Qwen 2.5 7B Instruct o Llama 3.1 8B Instruct) | ~5.0–6.0 GB + KV cache (`--ctx-size 16384`, ~1 GB: 24 tool PMS ≈ 3.6k token di prompt fisso) |
 | Stack dati & app (`pgvector`, Redis, FastAPI, Worker, Nginx) | CPU / RAM di sistema (16–32 GB RAM consigliati) | ~2.0 GB RAM |
 
 - **Latenza attesa**:

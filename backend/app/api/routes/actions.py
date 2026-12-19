@@ -12,11 +12,10 @@ from app.models.enums import (
     ActionProposalStatus,
     ActionType,
     Role,
-    TicketDepartment,
-    TicketPriority,
 )
 from app.models.user import utcnow
 from app.schemas.copilot import ActionProposalResponse
+from app.services.action_executor import UnsupportedActionError, execute_action
 from app.services.pms import (
     PMSAdapter,
     PMSConflictError,
@@ -147,53 +146,13 @@ async def confirm_action_proposal(
 
     execution_result: dict[str, Any]
     try:
-        if proposal.action_type in (
-            ActionType.MOVE_GUEST_ROOM.value,
-            ActionType.REQUEST_UPGRADE_APPROVAL.value,
-        ):
-            move = await pms.move_guest_room(
-                ctx.property_id,
-                reservation_id=UUID(str(proposal.payload["reservation_id"])),
-                target_room_number=str(proposal.payload["target_room"]),
-                reason=str(proposal.payload.get("reason") or "Cambio camera da Desk Copilot"),
-                actor_user_id=ctx.user.id,
-                allow_upgrade=proposal.requires_manager_approval and ctx.role == Role.MANAGER,
-                auto_commit=False,
-            )
-            execution_result = {
-                "reservation_id": str(move.reservation.id),
-                "guest_name": move.reservation.guest_name,
-                "from_room": move.from_room_number,
-                "to_room": move.to_room_number,
-                "is_upgrade": move.is_upgrade,
-                "housekeeping_ticket_id": (
-                    str(move.housekeeping_ticket.id) if move.housekeeping_ticket else None
-                ),
-            }
-        elif proposal.action_type == ActionType.CREATE_TICKET.value:
-            ticket = await pms.create_service_ticket(
-                ctx.property_id,
-                room_number=str(proposal.payload["room_number"]),
-                department=TicketDepartment(str(proposal.payload["department"])),
-                summary=str(proposal.payload["summary"]),
-                priority=TicketPriority(
-                    str(proposal.payload.get("priority", TicketPriority.NORMAL.value))
-                ),
-                created_by=ctx.user.id,
-                auto_commit=False,
-            )
-            execution_result = {
-                "ticket_id": str(ticket.id),
-                "room_number": ticket.room_number,
-                "department": ticket.department.value,
-                "priority": ticket.priority.value,
-                "status": ticket.status.value,
-            }
-        else:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Unsupported action type: {proposal.action_type}",
-            )
+        execution_result = await execute_action(proposal, ctx=ctx, pms=pms)
+    except UnsupportedActionError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported action type: {proposal.action_type}",
+        ) from exc
     except PMSNotFoundError as exc:
         await db.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
