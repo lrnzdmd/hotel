@@ -72,7 +72,12 @@ def _build_reply(body: dict[str, Any]) -> dict[str, Any]:
             }
 
         room_info = _extract_tool_payload(messages, "get_room_and_reservation") or {}
-        res_info = room_info.get("reservation") if isinstance(room_info, dict) else None
+        # Current tool format nests the in-house guest under "guest" (legacy: "reservation").
+        res_info = (
+            (room_info.get("guest") or room_info.get("reservation"))
+            if isinstance(room_info, dict)
+            else None
+        )
 
         if isinstance(res_info, dict) and not _has_tool_result(messages, "find_available_rooms"):
             return {
@@ -105,15 +110,15 @@ def _build_reply(body: dict[str, Any]) -> dict[str, Any]:
 
         if isinstance(res_info, dict) and not _has_tool_result(messages, "propose_room_move"):
             avail_info = _extract_tool_payload(messages, "find_available_rooms") or {}
-            avail_rooms = avail_info.get("available_rooms") or []
+            avail_rooms = avail_info.get("rooms") or avail_info.get("available_rooms") or []
             target = "305"
             for r in avail_rooms:
-                if r.get("room_number") == "305":
+                if (r.get("room") or r.get("room_number")) == "305":
                     target = "305"
                     break
             else:
                 if avail_rooms:
-                    target = str(avail_rooms[0]["room_number"])
+                    target = str(avail_rooms[0].get("room") or avail_rooms[0].get("room_number"))
 
             return {
                 "choices": [
@@ -129,7 +134,8 @@ def _build_reply(body: dict[str, Any]) -> dict[str, Any]:
                                         "name": "propose_room_move",
                                         "arguments": json.dumps(
                                             {
-                                                "reservation_id": res_info["reservation_id"],
+                                                "from_room": "203",
+                                                "guest_name": res_info["guest_name"],
                                                 "target_room": target,
                                                 "reason": "Condizionatore rumoroso in camera 203",
                                             }
