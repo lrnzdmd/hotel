@@ -5,11 +5,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.services.pms.base import (
+    AmountByCategoryDTO,
+    AuditFolioLineDTO,
     CardBrandBreakdownDTO,
     ChannelRevenueDTO,
     DailyOccupancyDTO,
     FolioTransactionDTO,
     FrontDeskTodayDTO,
+    NightAuditCloseResult,
+    NightAuditDTO,
     OccupancyCalendarDTO,
     PaymentMethodBreakdownDTO,
     PMSAdapter,
@@ -34,12 +38,16 @@ def get_pms_adapter(db: Annotated[AsyncSession, Depends(get_db)]) -> PMSAdapter:
 
 
 __all__ = [
+    "AmountByCategoryDTO",
+    "AuditFolioLineDTO",
     "CardBrandBreakdownDTO",
     "ChannelRevenueDTO",
     "DailyOccupancyDTO",
     "FolioTransactionDTO",
     "FrontDeskTodayDTO",
     "MiniPMSAdapter",
+    "NightAuditCloseResult",
+    "NightAuditDTO",
     "OccupancyCalendarDTO",
     "PMSAdapter",
     "PMSConflictError",

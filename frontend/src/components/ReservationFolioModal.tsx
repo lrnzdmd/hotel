@@ -6,8 +6,10 @@ import {
   CreditCard,
   LogIn,
   LogOut,
+  Percent,
   PlusCircle,
   Receipt,
+  Undo2,
   Save,
   X,
   XCircle,
@@ -29,6 +31,7 @@ import {
   type HousekeepingStatus,
   listPmsRooms,
   type PaymentMethod,
+  postFolioAdjustment,
   postFolioTransaction,
   type ReservationSource,
   type ReservationStatus,
@@ -81,7 +84,7 @@ const HK_BADGE: Record<HousekeepingStatus, { label: string; className: string }>
 };
 
 function getBillingWindow(tx: FolioTransactionResponse): "window1" | "window2" | "payments" {
-  if (tx.entry_type === "payment") return "payments";
+  if (tx.entry_type === "payment" || tx.entry_type === "refund") return "payments";
   if (tx.charge_category === "room" || tx.charge_category === "city_tax") return "window1";
   return "window2";
 }
@@ -125,6 +128,11 @@ export function ReservationFolioModal({
   const [amount, setAmount] = useState("");
   const [assignRoom, setAssignRoom] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
+  const [adjustMode, setAdjustMode] = useState<"storno" | "sconto" | null>(null);
+  const [adjustTarget, setAdjustTarget] = useState<FolioTransactionResponse | null>(null);
+  const [adjAmount, setAdjAmount] = useState("");
+  const [adjReason, setAdjReason] = useState("");
+  const [adjCategory, setAdjCategory] = useState<ChargeCategory>("room");
   const [staySaveOk, setStaySaveOk] = useState(false);
 
   // Stay modification form state
@@ -171,7 +179,9 @@ export function ReservationFolioModal({
     let window2 = 0;
     let payments = 0;
     for (const tx of entries) {
-      const val = Number(tx.amount) || 0;
+      const raw = Number(tx.amount) || 0;
+      // Storni (adjustment) reduce charges; storni of payments (refund) reduce what was paid.
+      const val = tx.entry_type === "adjustment" || tx.entry_type === "refund" ? -raw : raw;
       const win = getBillingWindow(tx);
       if (win === "window1") window1 += val;
       else if (win === "window2") window2 += val;
@@ -193,6 +203,59 @@ export function ReservationFolioModal({
     void queryClient.invalidateQueries({ queryKey: ["pms", "rooms", propertyId] });
     void queryClient.invalidateQueries({ queryKey: ["pms", "revenue", propertyId] });
     void queryClient.invalidateQueries({ queryKey: ["pms", "tickets", propertyId] });
+  }
+
+  const adjustMutation = useMutation({
+    mutationFn: () =>
+      postFolioAdjustment(propertyId, reservationId, {
+        reason: adjReason.trim(),
+        reverses_transaction_id: adjustTarget?.id ?? null,
+        amount: adjAmount.trim() ? adjAmount.replace(",", ".") : null,
+        charge_category: adjustMode === "sconto" ? adjCategory : null,
+      }),
+    onSuccess: () => {
+      setActionError(null);
+      closeAdjust();
+      invalidateAllPms();
+    },
+    onError: (err) => {
+      if (err instanceof ApiError && err.status === 403) {
+        setActionError("Gli sconti li può fare solo il Back Office o la Direzione.");
+      } else {
+        setActionError(err instanceof ApiError ? err.detail : "Errore durante lo storno.");
+      }
+    },
+  });
+
+  function openStorno(tx: FolioTransactionResponse) {
+    const remaining = Number(tx.amount) - Number(tx.reversed_amount ?? 0);
+    setAdjustMode("storno");
+    setAdjustTarget(tx);
+    setAdjAmount(remaining.toFixed(2));
+    setAdjReason("");
+  }
+
+  function openSconto() {
+    setAdjustMode("sconto");
+    setAdjustTarget(null);
+    setAdjAmount("");
+    setAdjReason("");
+  }
+
+  function closeAdjust() {
+    setAdjustMode(null);
+    setAdjustTarget(null);
+    setAdjAmount("");
+    setAdjReason("");
+  }
+
+  function handleAdjustSubmit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (adjReason.trim().length < 3) {
+      setActionError("Scrivi il motivo dello storno o dello sconto.");
+      return;
+    }
+    adjustMutation.mutate();
   }
 
   const postTxMutation = useMutation({
@@ -645,9 +708,19 @@ export function ReservationFolioModal({
               {/* OPERA Billing Windows Filter */}
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-stone-900">
-                    Estratto Conto (Billing Windows)
-                  </h3>
+                  <div className="flex items-center gap-2">
+                    <h3 className="text-sm font-semibold text-stone-900">
+                      Estratto Conto (Billing Windows)
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={openSconto}
+                      className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                    >
+                      <Percent className="h-3 w-3" aria-hidden="true" />
+                      Sconto
+                    </button>
+                  </div>
                   <div className="flex flex-wrap gap-1.5">
                     <button
                       type="button"
@@ -696,6 +769,97 @@ export function ReservationFolioModal({
                   </div>
                 </div>
 
+                {adjustMode && (
+                  <form
+                    onSubmit={handleAdjustSubmit}
+                    aria-label={
+                      adjustMode === "storno" ? "Storno riga del conto" : "Sconto sul conto"
+                    }
+                    className="mt-2.5 space-y-3 rounded-xl border border-amber-300 bg-amber-50/70 p-4"
+                  >
+                    <h4 className="text-sm font-semibold text-amber-950">
+                      {adjustMode === "storno" && adjustTarget
+                        ? `Storno di «${adjustTarget.description}»`
+                        : "Sconto sul conto"}
+                    </h4>
+                    <p className="text-xs text-amber-900">
+                      {adjustMode === "storno"
+                        ? "Annulla la riga (tutta o in parte). La riga originale resta visibile per il controllo di fine giornata."
+                        : "Riduce gli addebiti di una voce. Riservato a Back Office e Direzione."}
+                    </p>
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      {adjustMode === "sconto" && (
+                        <div>
+                          <label
+                            htmlFor="adj-category"
+                            className="block text-xs font-medium text-stone-700"
+                          >
+                            Voce
+                          </label>
+                          <select
+                            id="adj-category"
+                            value={adjCategory}
+                            onChange={(e) => setAdjCategory(e.target.value as ChargeCategory)}
+                            className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs"
+                          >
+                            {Object.entries(CHARGE_LABELS).map(([k, v]) => (
+                              <option key={k} value={k}>
+                                {v}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                      <div>
+                        <label
+                          htmlFor="adj-amount"
+                          className="block text-xs font-medium text-stone-700"
+                        >
+                          Importo (€)
+                        </label>
+                        <input
+                          id="adj-amount"
+                          inputMode="decimal"
+                          value={adjAmount}
+                          onChange={(e) => setAdjAmount(e.target.value)}
+                          required={adjustMode === "sconto"}
+                          className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs tabular-nums"
+                        />
+                      </div>
+                      <div className={adjustMode === "sconto" ? "" : "sm:col-span-2"}>
+                        <label
+                          htmlFor="adj-reason"
+                          className="block text-xs font-medium text-stone-700"
+                        >
+                          Motivo
+                        </label>
+                        <input
+                          id="adj-reason"
+                          value={adjReason}
+                          onChange={(e) => setAdjReason(e.target.value)}
+                          placeholder={
+                            adjustMode === "storno"
+                              ? "Es. addebitato per errore"
+                              : "Es. cortesia per disagio"
+                          }
+                          required
+                          minLength={3}
+                          maxLength={300}
+                          className="mt-1 w-full rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs"
+                        />
+                      </div>
+                    </div>
+                    <div className="flex justify-end gap-2">
+                      <Button type="button" variant="outline" size="sm" onClick={closeAdjust}>
+                        Annulla
+                      </Button>
+                      <Button type="submit" size="sm" disabled={adjustMutation.isPending}>
+                        {adjustMode === "storno" ? "Conferma storno" : "Applica sconto"}
+                      </Button>
+                    </div>
+                  </form>
+                )}
+
                 <div className="mt-2.5 overflow-x-auto rounded-xl border border-stone-200">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-stone-50 text-[11px] uppercase tracking-wider text-stone-500">
@@ -705,18 +869,25 @@ export function ReservationFolioModal({
                         <th className="px-3 py-2 font-semibold">Tipo</th>
                         <th className="px-3 py-2 font-semibold">Dettaglio</th>
                         <th className="px-3 py-2 text-right font-semibold">Importo</th>
+                        <th className="px-3 py-2">
+                          <span className="sr-only">Azioni</span>
+                        </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-stone-100">
                       {filteredEntries.length === 0 ? (
                         <tr>
-                          <td colSpan={5} className="px-3 py-5 text-center text-stone-500">
+                          <td colSpan={6} className="px-3 py-5 text-center text-stone-500">
                             Nessun movimento in questa finestra di fatturazione.
                           </td>
                         </tr>
                       ) : (
                         filteredEntries.map((tx) => {
                           const win = getBillingWindow(tx);
+                          const isStorno =
+                            tx.entry_type === "adjustment" || tx.entry_type === "refund";
+                          const remaining = Number(tx.amount) - Number(tx.reversed_amount ?? 0);
+                          const fullyReversed = !isStorno && remaining <= 0;
                           return (
                             <tr key={tx.id}>
                               <td className="whitespace-nowrap px-3 py-2.5 font-mono text-[11px] text-stone-500">
@@ -736,7 +907,16 @@ export function ReservationFolioModal({
                                 </span>
                               </td>
                               <td className="whitespace-nowrap px-3 py-2.5">
-                                {tx.entry_type === "charge" ? (
+                                {isStorno ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-900">
+                                    <Undo2 className="h-3 w-3" aria-hidden="true" />
+                                    {tx.entry_type === "refund"
+                                      ? "Storno incasso"
+                                      : tx.reverses_id
+                                        ? "Storno"
+                                        : "Sconto"}
+                                  </span>
+                                ) : tx.entry_type === "charge" ? (
                                   <span className="rounded-full bg-stone-100 px-2 py-0.5 font-medium text-stone-800">
                                     {tx.charge_category
                                       ? CHARGE_LABELS[tx.charge_category]
@@ -752,17 +932,50 @@ export function ReservationFolioModal({
                                   </span>
                                 )}
                               </td>
-                              <td className="px-3 py-2.5 text-stone-800">{tx.description}</td>
+                              <td className="px-3 py-2.5 text-stone-800">
+                                <span
+                                  className={fullyReversed ? "text-stone-400 line-through" : ""}
+                                >
+                                  {tx.description}
+                                </span>
+                                {fullyReversed && (
+                                  <span className="ml-1.5 rounded bg-stone-100 px-1.5 py-0.5 text-[10px] font-semibold text-stone-600">
+                                    stornato
+                                  </span>
+                                )}
+                                {tx.reason && (
+                                  <span className="mt-0.5 block text-[11px] text-stone-500">
+                                    Motivo: {tx.reason}
+                                  </span>
+                                )}
+                              </td>
                               <td
                                 className={
                                   tx.entry_type === "payment"
                                     ? "whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums text-emerald-700"
-                                    : "whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums text-stone-900"
+                                    : isStorno
+                                      ? "whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums text-amber-800"
+                                      : "whitespace-nowrap px-3 py-2.5 text-right font-semibold tabular-nums text-stone-900"
                                 }
                               >
-                                {tx.entry_type === "payment"
+                                {tx.entry_type === "payment" || tx.entry_type === "adjustment"
                                   ? `- ${formatEuro(tx.amount)}`
-                                  : formatEuro(tx.amount)}
+                                  : tx.entry_type === "refund"
+                                    ? `+ ${formatEuro(tx.amount)}`
+                                    : formatEuro(tx.amount)}
+                              </td>
+                              <td className="whitespace-nowrap px-3 py-2.5 text-right">
+                                {!isStorno && remaining > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openStorno(tx)}
+                                    aria-label={`Storna ${tx.description}`}
+                                    className="inline-flex items-center gap-1 rounded-md border border-stone-200 bg-white px-2 py-1 text-[11px] font-medium text-stone-700 hover:bg-amber-50 hover:text-amber-900"
+                                  >
+                                    <Undo2 className="h-3 w-3" aria-hidden="true" />
+                                    Storna
+                                  </button>
+                                )}
                               </td>
                             </tr>
                           );

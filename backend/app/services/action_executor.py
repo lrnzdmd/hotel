@@ -27,7 +27,7 @@ from app.models.enums import (
     TicketPriority,
     TicketStatus,
 )
-from app.services.pms import PMSAdapter
+from app.services.pms import FolioTransactionDTO, PMSAdapter
 
 
 class UnsupportedActionError(Exception):
@@ -201,6 +201,42 @@ async def execute_action(
         )
         return {"folio_entry_id": str(entry.id), "amount": str(entry.amount)}
 
+    if kind == ActionType.FOLIO_ADJUSTMENT:
+        entry = await pms.post_folio_adjustment(
+            pid,
+            _reservation_id(p),
+            reason=str(p["reason"]),
+            reverses_transaction_id=(
+                UUID(str(p["reverses_transaction_id"]))
+                if p.get("reverses_transaction_id")
+                else None
+            ),
+            amount=Decimal(str(p["amount"])) if p.get("amount") else None,
+            charge_category=ChargeCategory(str(p["category"])) if p.get("category") else None,
+            actor_user_id=actor,
+            auto_commit=False,
+        )
+        return {
+            "transaction_id": str(entry.id),
+            "entry_type": entry.entry_type.value,
+            "amount": str(entry.amount),
+        }
+
+    if kind == ActionType.CLOSE_BUSINESS_DAY:
+        closed = await pms.close_business_day(
+            pid,
+            date.fromisoformat(str(p["business_date"])),
+            actor_user_id=actor,
+            mark_no_shows=bool(p.get("mark_no_shows", True)),
+            notes=str(p.get("notes") or "") or None,
+            auto_commit=False,
+        )
+        return {
+            "business_date": closed.audit.business_date.isoformat(),
+            "marked_no_show": [r.guest_name for r in closed.marked_no_show],
+            "total_payments": str(closed.audit.total_payments),
+        }
+
     if kind == ActionType.UPDATE_HOUSEKEEPING:
         status = HousekeepingStatus(str(p["status"]))
         updated: list[str] = []
@@ -274,9 +310,46 @@ async def _update_reservation(
                 auto_commit=False,
             )
             posted.append(str(tax))
+
+    removed_nights = int(p.get("removed_nights") or 0)
+    reversed_amounts: list[str] = []
+    if removed_nights > 0:
+        reason = f"Soggiorno accorciato di {removed_nights} notti"
+        folio = await pms.get_reservation_folio(pid, res_id)
+        for category, per_night in (
+            (ChargeCategory.ROOM, Decimal(str(p.get("removed_nightly_rate") or "0"))),
+            (ChargeCategory.CITY_TAX, Decimal(str(p.get("removed_city_tax") or "0"))),
+        ):
+            net = _net_in_category(folio.entries, category)
+            amount = min(per_night * removed_nights, net)
+            if amount <= 0:
+                continue
+            await pms.post_folio_adjustment(
+                pid,
+                res_id,
+                reason=reason,
+                amount=amount,
+                charge_category=category,
+                actor_user_id=ctx.user.id,
+                auto_commit=False,
+            )
+            reversed_amounts.append(str(amount))
     return {
         "reservation_id": str(res.id),
         "check_in": res.check_in.isoformat(),
         "check_out": res.check_out.isoformat(),
         "extra_charges": posted,
+        "reversed": reversed_amounts,
     }
+
+
+def _net_in_category(entries: list[FolioTransactionDTO], category: ChargeCategory) -> Decimal:
+    net = Decimal("0.00")
+    for e in entries:
+        if e.charge_category != category:
+            continue
+        if e.entry_type == FolioEntryType.CHARGE:
+            net += e.amount
+        elif e.entry_type == FolioEntryType.ADJUSTMENT:
+            net -= e.amount
+    return net

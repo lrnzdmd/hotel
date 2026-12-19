@@ -58,6 +58,10 @@ class ReservationStatus(StrEnum):
 class FolioEntryType(StrEnum):
     CHARGE = "charge"
     PAYMENT = "payment"
+    # Storno / sconto: reduces the guest's charges (always a positive amount).
+    ADJUSTMENT = "adjustment"
+    # Storno of a payment line (refund / wrongly recorded payment): reduces what was paid.
+    REFUND = "refund"
 
 
 class ChargeCategory(StrEnum):
@@ -130,6 +134,8 @@ class ActionType(StrEnum):
     RECORD_PAYMENT = "record_payment"
     UPDATE_HOUSEKEEPING = "update_housekeeping"
     UPDATE_TICKET_STATUS = "update_ticket_status"
+    FOLIO_ADJUSTMENT = "folio_adjustment"
+    CLOSE_BUSINESS_DAY = "close_business_day"
 
 
 class ActionProposalStatus(StrEnum):

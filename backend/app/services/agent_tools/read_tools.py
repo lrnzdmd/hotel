@@ -14,6 +14,7 @@ from app.models.copilot import ActionProposal
 from app.models.enums import (
     ActionProposalStatus,
     DocumentCategory,
+    FolioEntryType,
     ReservationStatus,
     Role,
     TicketStatus,
@@ -325,7 +326,7 @@ async def get_reservation_details(args: ReservationDetailsArgs, tc: ToolContext)
         "entries": [
             {
                 "date": e.posted_at.date().isoformat(),
-                "type": "addebito" if e.entry_type.value == "charge" else "pagamento",
+                "type": FOLIO_TYPE_IT[e.entry_type],
                 "what": (
                     CHARGE_IT[e.charge_category]
                     if e.charge_category
@@ -335,6 +336,8 @@ async def get_reservation_details(args: ReservationDetailsArgs, tc: ToolContext)
                 ),
                 "description": e.description,
                 "amount": money(e.amount),
+                **({"reason": e.reason} if e.reason else {}),
+                **({"already_reversed": money(e.reversed_amount)} if e.reversed_amount else {}),
             }
             for e in folio.entries[-20:]
         ],
@@ -501,6 +504,76 @@ async def get_management_insights(args: PeriodArgs, tc: ToolContext) -> ToolResu
     return ok(data)
 
 
+FOLIO_TYPE_IT: dict[FolioEntryType, str] = {
+    FolioEntryType.CHARGE: "addebito",
+    FolioEntryType.PAYMENT: "pagamento",
+    FolioEntryType.ADJUSTMENT: "storno/sconto",
+    FolioEntryType.REFUND: "storno pagamento",
+}
+
+
+class NightAuditArgs(BaseModel):
+    day: LooseDate | None = None
+
+
+async def get_night_audit(args: NightAuditArgs, tc: ToolContext) -> ToolResult:
+    day = args.day or date.today()
+    audit = await tc.pms.get_night_audit(tc.property_id, day)
+    data: dict[str, Any] = {
+        "date": day.isoformat(),
+        "weekday": WEEKDAYS_IT[day.weekday()],
+        "in_short": (
+            f"{len(audit.pending_arrivals)} arrivi mancati, "
+            f"{len(audit.pending_departures)} ospiti ancora in casa oltre la partenza, "
+            f"{len(audit.unpaid_departures)} partiti con conto da saldare, "
+            f"{len(audit.adjustments)} storni/sconti, incassi {money(audit.total_payments)}"
+        ),
+        "day_closed": audit.is_closed,
+        "occupancy": f"{audit.occupied_rooms}/{audit.total_rooms} camere ({audit.occupancy_pct}%)",
+        "arrivals": f"{audit.arrivals_checked_in} arrivati su {audit.arrivals_expected}",
+        "departures": f"{audit.departures_checked_out} partiti su {audit.departures_expected}",
+        "missing_arrivals_no_show_candidates": [
+            {"guest_name": r.guest_name, "room": r.room_number, "check_in": r.check_in.isoformat()}
+            for r in audit.pending_arrivals
+        ],
+        "still_in_house_after_departure_date": [
+            {
+                "guest_name": r.guest_name,
+                "room": r.room_number,
+                "check_out": r.check_out.isoformat(),
+            }
+            for r in audit.pending_departures
+        ],
+        "departed_with_unpaid_bill": [
+            {"guest_name": r.guest_name, "balance_due": money(r.balance_due)}
+            for r in audit.unpaid_departures[:10]
+        ],
+        "payments_today": {p.label: money(p.total_amount) for p in audit.payments_by_method},
+        "total_payments": money(audit.total_payments),
+        "charges_today": {c.label: money(c.total_amount) for c in audit.charges_by_category},
+        "storni_and_discounts": [
+            {
+                "guest_name": a.guest_name,
+                "amount": money(a.amount),
+                "what": a.description,
+                "reason": a.reason,
+                "by": a.posted_by_name,
+            }
+            for a in audit.adjustments
+        ],
+        "dirty_rooms": audit.dirty_rooms,
+        "open_tickets": audit.open_tickets,
+        "warnings": audit.warnings,
+        "what_closing_does": (
+            "Alla chiusura SOLO gli arrivi mancati diventano no show. Gli ospiti ancora in casa "
+            "restano in casa: per loro serve un check-out o un prolungamento."
+        ),
+    }
+    if audit.is_closed:
+        data["closed_by"] = audit.closed_by_name
+    return ok(data)
+
+
 READ_TOOLS: list[ToolSpec] = [
     ToolSpec(
         "search_hotel_docs",
@@ -571,6 +644,14 @@ READ_TOOLS: list[ToolSpec] = [
         NoArgs,
         list_pending_actions,
         uses_pms=False,
+    ),
+    ToolSpec(
+        "get_night_audit",
+        "Chiusura giornata / night audit: arrivi mancati (possibili no show), ospiti non ancora "
+        "partiti, conti non saldati, incassi del giorno per metodo (quadratura cassa/POS), "
+        "storni e sconti del giorno, se la giornata è già chiusa.",
+        NightAuditArgs,
+        get_night_audit,
     ),
     ToolSpec(
         "get_revenue_summary",

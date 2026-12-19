@@ -25,7 +25,7 @@ from app.models.enums import (
     has_min_role,
     is_room_upgrade,
 )
-from app.models.pms import FolioTransaction, Reservation, Room, ServiceTicket
+from app.models.pms import FolioTransaction, NightAudit, Reservation, Room, ServiceTicket
 from app.models.property import Membership, Property
 from app.models.session import UserSession
 from app.models.user import User
@@ -49,6 +49,7 @@ __all__ = [
     "DocumentStatus",
     "FolioEntryType",
     "FolioTransaction",
+    "NightAudit",
     "HousekeepingStatus",
     "Membership",
     "PaymentMethod",

@@ -45,6 +45,10 @@ export type ReservationFolioResponse = components["schemas"]["ReservationFolioRe
 export type FrontDeskTodayResponse = components["schemas"]["FrontDeskTodayResponse"];
 export type OccupancyCalendarResponse = components["schemas"]["OccupancyCalendarResponse"];
 export type RevenueSummaryResponse = components["schemas"]["RevenueSummaryResponse"];
+export type FolioAdjustmentRequest = components["schemas"]["FolioAdjustmentRequest"];
+export type NightAuditResponse = components["schemas"]["NightAuditResponse"];
+export type NightAuditCloseRequest = components["schemas"]["NightAuditCloseRequest"];
+export type NightAuditCloseResponse = components["schemas"]["NightAuditCloseResponse"];
 
 export function formatEuro(value: string | number): string {
   const num = typeof value === "string" ? Number(value) : value;
@@ -532,6 +536,38 @@ export function postFolioTransaction(
       body: JSON.stringify(payload),
     },
   );
+}
+
+export function postFolioAdjustment(
+  propertyId: string,
+  reservationId: string,
+  payload: FolioAdjustmentRequest,
+): Promise<FolioTransactionResponse> {
+  return apiFetch<FolioTransactionResponse>(
+    `/api/properties/${propertyId}/pms/reservations/${reservationId}/folio/adjustments`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+  );
+}
+
+export function getNightAudit(
+  propertyId: string,
+  businessDate?: string,
+): Promise<NightAuditResponse> {
+  const qs = businessDate ? `?business_date=${encodeURIComponent(businessDate)}` : "";
+  return apiFetch<NightAuditResponse>(`/api/properties/${propertyId}/pms/night-audit${qs}`);
+}
+
+export function closeBusinessDay(
+  propertyId: string,
+  payload: NightAuditCloseRequest,
+): Promise<NightAuditCloseResponse> {
+  return apiFetch<NightAuditCloseResponse>(`/api/properties/${propertyId}/pms/night-audit/close`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
 }
 
 export function getRevenueSummary(

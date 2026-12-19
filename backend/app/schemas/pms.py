@@ -130,6 +130,9 @@ class FolioTransactionResponse(BaseModel):
     amount: Decimal
     posted_by: UUID | None
     posted_at: datetime
+    reverses_id: UUID | None = None
+    reason: str | None = None
+    reversed_amount: Decimal = Decimal("0.00")
 
 
 class FolioTransactionCreateRequest(BaseModel):
@@ -229,3 +232,71 @@ class RevenueSummaryResponse(BaseModel):
     card_brand_breakdown: list[CardBrandBreakdownResponse]
     revenue_by_source: list[ChannelRevenueResponse]
     recent_payments: list[RecentPaymentResponse]
+
+
+class FolioAdjustmentRequest(BaseModel):
+    """Storno of one folio line (`reverses_transaction_id`) or a discount on a category."""
+
+    reason: str = Field(min_length=3, max_length=300)
+    reverses_transaction_id: UUID | None = None
+    amount: Decimal | None = Field(default=None, gt=0)
+    charge_category: ChargeCategory | None = None
+
+
+class AmountByCategoryResponse(BaseModel):
+    key: str
+    label: str
+    transaction_count: int
+    total_amount: Decimal
+
+
+class AuditFolioLineResponse(BaseModel):
+    id: UUID
+    reservation_id: UUID
+    guest_name: str
+    room_number: str | None
+    entry_type: FolioEntryType
+    description: str
+    reason: str | None
+    amount: Decimal
+    posted_by_name: str | None
+    posted_at: datetime
+
+
+class NightAuditResponse(BaseModel):
+    business_date: date
+    is_closed: bool
+    closed_at: datetime | None
+    closed_by_name: str | None
+    close_notes: str | None
+    total_rooms: int
+    occupied_rooms: int
+    occupancy_pct: float
+    in_house_count: int
+    arrivals_expected: int
+    arrivals_checked_in: int
+    departures_expected: int
+    departures_checked_out: int
+    pending_arrivals: list[ReservationResponse]
+    pending_departures: list[ReservationResponse]
+    unpaid_departures: list[ReservationResponse]
+    payments_by_method: list[AmountByCategoryResponse]
+    charges_by_category: list[AmountByCategoryResponse]
+    total_payments: Decimal
+    total_charges: Decimal
+    total_adjustments: Decimal
+    adjustments: list[AuditFolioLineResponse]
+    dirty_rooms: int
+    open_tickets: int
+    warnings: list[str]
+
+
+class NightAuditCloseRequest(BaseModel):
+    business_date: date
+    mark_no_shows: bool = True
+    notes: str | None = Field(default=None, max_length=2000)
+
+
+class NightAuditCloseResponse(BaseModel):
+    audit: NightAuditResponse
+    marked_no_show: list[ReservationResponse]

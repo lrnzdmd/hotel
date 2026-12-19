@@ -5,15 +5,21 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.api.deps import PropertyContext, get_property_context
-from app.models.enums import ReservationStatus, TicketDepartment, TicketStatus
+from app.models.enums import ReservationStatus, Role, TicketDepartment, TicketStatus, has_min_role
 from app.schemas.pms import (
+    AmountByCategoryResponse,
+    AuditFolioLineResponse,
     CardBrandBreakdownResponse,
     ChannelRevenueResponse,
     CheckInRequest,
     DailyOccupancyResponse,
+    FolioAdjustmentRequest,
     FolioTransactionCreateRequest,
     FolioTransactionResponse,
     FrontDeskTodayResponse,
+    NightAuditCloseRequest,
+    NightAuditCloseResponse,
+    NightAuditResponse,
     OccupancyCalendarResponse,
     PaymentMethodBreakdownResponse,
     RecentPaymentResponse,
@@ -29,6 +35,7 @@ from app.schemas.pms import (
 )
 from app.services.pms import (
     FolioTransactionDTO,
+    NightAuditDTO,
     PMSAdapter,
     PMSConflictError,
     PMSNotFoundError,
@@ -114,6 +121,69 @@ def _map_folio_entry(dto: FolioTransactionDTO) -> FolioTransactionResponse:
         amount=dto.amount,
         posted_by=dto.posted_by,
         posted_at=dto.posted_at,
+        reverses_id=dto.reverses_id,
+        reason=dto.reason,
+        reversed_amount=dto.reversed_amount,
+    )
+
+
+def _map_night_audit(dto: NightAuditDTO) -> NightAuditResponse:
+    return NightAuditResponse(
+        business_date=dto.business_date,
+        is_closed=dto.is_closed,
+        closed_at=dto.closed_at,
+        closed_by_name=dto.closed_by_name,
+        close_notes=dto.close_notes,
+        total_rooms=dto.total_rooms,
+        occupied_rooms=dto.occupied_rooms,
+        occupancy_pct=dto.occupancy_pct,
+        in_house_count=dto.in_house_count,
+        arrivals_expected=dto.arrivals_expected,
+        arrivals_checked_in=dto.arrivals_checked_in,
+        departures_expected=dto.departures_expected,
+        departures_checked_out=dto.departures_checked_out,
+        pending_arrivals=[_map_reservation(r) for r in dto.pending_arrivals],
+        pending_departures=[_map_reservation(r) for r in dto.pending_departures],
+        unpaid_departures=[_map_reservation(r) for r in dto.unpaid_departures],
+        payments_by_method=[
+            AmountByCategoryResponse(
+                key=p.key,
+                label=p.label,
+                transaction_count=p.transaction_count,
+                total_amount=p.total_amount,
+            )
+            for p in dto.payments_by_method
+        ],
+        charges_by_category=[
+            AmountByCategoryResponse(
+                key=c.key,
+                label=c.label,
+                transaction_count=c.transaction_count,
+                total_amount=c.total_amount,
+            )
+            for c in dto.charges_by_category
+        ],
+        total_payments=dto.total_payments,
+        total_charges=dto.total_charges,
+        total_adjustments=dto.total_adjustments,
+        adjustments=[
+            AuditFolioLineResponse(
+                id=a.id,
+                reservation_id=a.reservation_id,
+                guest_name=a.guest_name,
+                room_number=a.room_number,
+                entry_type=a.entry_type,
+                description=a.description,
+                reason=a.reason,
+                amount=a.amount,
+                posted_by_name=a.posted_by_name,
+                posted_at=a.posted_at,
+            )
+            for a in dto.adjustments
+        ],
+        dirty_rooms=dto.dirty_rooms,
+        open_tickets=dto.open_tickets,
+        warnings=dto.warnings,
     )
 
 
@@ -420,6 +490,87 @@ async def post_folio_transaction(
     except PMSConflictError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     return _map_folio_entry(entry)
+
+
+@router.post(
+    "/reservations/{reservation_id}/folio/adjustments",
+    response_model=FolioTransactionResponse,
+    status_code=status.HTTP_201_CREATED,
+    operation_id="postFolioAdjustment",
+)
+async def post_folio_adjustment(
+    reservation_id: UUID,
+    body: FolioAdjustmentRequest,
+    ctx: Annotated[PropertyContext, Depends(get_property_context)],
+    pms: Annotated[PMSAdapter, Depends(get_pms_adapter)],
+) -> FolioTransactionResponse:
+    """Storno of a folio line (charge or payment) or a discount on a charge category.
+
+    Reversing a specific line (an input error) is open to every role; a free discount not
+    tied to a line requires Back Office or Manager.
+    """
+    if body.reverses_transaction_id is None and not has_min_role(ctx.role, Role.BACK_OFFICE):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Gli sconti li può fare solo il Back Office o la Direzione.",
+        )
+    try:
+        entry = await pms.post_folio_adjustment(
+            ctx.property_id,
+            reservation_id,
+            reason=body.reason,
+            reverses_transaction_id=body.reverses_transaction_id,
+            amount=body.amount,
+            charge_category=body.charge_category,
+            actor_user_id=ctx.user.id,
+        )
+    except PMSNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except PMSConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    return _map_folio_entry(entry)
+
+
+@router.get(
+    "/night-audit",
+    response_model=NightAuditResponse,
+    operation_id="getNightAudit",
+)
+async def get_night_audit(
+    ctx: Annotated[PropertyContext, Depends(get_property_context)],
+    pms: Annotated[PMSAdapter, Depends(get_pms_adapter)],
+    business_date: date | None = None,
+) -> NightAuditResponse:
+    """End-of-day report: pending arrivals/departures, cash-up by method, storni, open bills."""
+    dto = await pms.get_night_audit(ctx.property_id, business_date or date.today())
+    return _map_night_audit(dto)
+
+
+@router.post(
+    "/night-audit/close",
+    response_model=NightAuditCloseResponse,
+    operation_id="closeBusinessDay",
+)
+async def close_business_day(
+    body: NightAuditCloseRequest,
+    ctx: Annotated[PropertyContext, Depends(get_property_context)],
+    pms: Annotated[PMSAdapter, Depends(get_pms_adapter)],
+) -> NightAuditCloseResponse:
+    """Close the business day (chiusura giornata), optionally marking missing arrivals no show."""
+    try:
+        result = await pms.close_business_day(
+            ctx.property_id,
+            body.business_date,
+            actor_user_id=ctx.user.id,
+            mark_no_shows=body.mark_no_shows,
+            notes=body.notes,
+        )
+    except PMSConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    return NightAuditCloseResponse(
+        audit=_map_night_audit(result.audit),
+        marked_no_show=[_map_reservation(r) for r in result.marked_no_show],
+    )
 
 
 @router.get(

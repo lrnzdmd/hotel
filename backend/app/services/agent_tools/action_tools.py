@@ -9,18 +9,28 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, Field, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    Field,
+    TypeAdapter,
+    ValidationError,
+    model_validator,
+)
 
 from app.models.enums import (
     ActionType,
     CardBrand,
     ChargeCategory,
+    FolioEntryType,
     HousekeepingStatus,
     PaymentMethod,
     ReservationSource,
     ReservationStatus,
+    Role,
     TicketPriority,
     TicketStatus,
+    has_min_role,
     is_room_upgrade,
 )
 from app.services.agent_tools.common import (
@@ -476,11 +486,8 @@ async def propose_reservation_change(
             extra = (rate + res.city_tax_per_night * adults) * extra_nights
             parts.append(f"+{extra_nights} notti, addebito aggiuntivo {money(extra)}")
         elif extra_nights < 0:
-            warnings.append(
-                f"Soggiorno accorciato di {-extra_nights} notti: le notti già addebitate sul "
-                "conto non vengono stornate automaticamente, verificale con il Back Office."
-            )
-            parts.append(f"{extra_nights} notti (verificare storno sul conto)")
+            refund = (res.nightly_rate + res.city_tax_per_night * res.adults) * -extra_nights
+            parts.append(f"{extra_nights} notti, storno automatico sul conto {money(refund)}")
 
     if args.adults is not None and args.adults != res.adults:
         changes["adults"] = args.adults
@@ -520,6 +527,9 @@ async def propose_reservation_change(
             "extra_nights": max(extra_nights, 0),
             "extra_nightly_rate": str(args.nightly_rate or res.nightly_rate),
             "adults": args.adults or res.adults,
+            "removed_nights": max(-extra_nights, 0),
+            "removed_nightly_rate": str(res.nightly_rate),
+            "removed_city_tax": str(res.city_tax_per_night * res.adults),
         },
         summary=f"Modifica prenotazione {res.guest_name} (camera {res.room_number or '-'}): "
         + "; ".join(parts),
@@ -851,6 +861,199 @@ async def propose_ticket_update(args: ProposeTicketUpdateArgs, tc: ToolContext) 
     )
 
 
+# --------------------------------------------------------------------------- storni / sconti
+
+_CATEGORY_ADAPTER: TypeAdapter[ChargeCategory] = TypeAdapter(ChargeCategoryIn)
+
+
+def _parse_adjust_kind(value: Any) -> Any:
+    if isinstance(value, str):
+        folded = _fold(value)
+        if any(w in folded for w in ("scont", "abbuon", "riduz", "omagg", "cortesia")):
+            return "sconto"
+        if any(w in folded for w in ("storn", "annull", "errat", "sbagl", "rimbors", "toglie")):
+            return "storno"
+    return value
+
+
+def _parse_target(value: str) -> ChargeCategory | Literal["payment"] | None:
+    folded = _fold(value).strip()
+    if not folded:
+        return None
+    if any(w in folded for w in ("pagament", "incass", "versament")):
+        return "payment"
+    try:
+        return _CATEGORY_ADAPTER.validate_python(value)
+    except ValidationError:
+        for category, label in CHARGE_IT.items():
+            if _fold(label) in folded or category.value in folded:
+                return category
+    return None
+
+
+class ProposeFolioAdjustmentArgs(GuestRef):
+    kind: Annotated[Literal["storno", "sconto"], BeforeValidator(_parse_adjust_kind)] = Field(
+        default="storno",
+        description="storno = annulla una riga del conto sbagliata; sconto = riduzione/omaggio",
+    )
+    what: str = Field(
+        default="",
+        max_length=100,
+        description="Cosa: minibar, colazione, camera, bar, spa, tassa di soggiorno o pagamento",
+    )
+    amount: Money | None = Field(default=None, description="Vuoto = tutta la riga")
+    percent: float | None = Field(default=None, gt=0, le=100, description="Solo sconto, es. 10")
+    reason: str = Field(default="", max_length=300, description="Motivo")
+
+
+async def propose_folio_adjustment(args: ProposeFolioAdjustmentArgs, tc: ToolContext) -> ToolResult:
+    res, error = await resolve_reservation(tc, args, statuses=NOT_CANCELLED, hint_text=args.reason)
+    if res is None:
+        return fail(error)
+    folio = await tc.pms.get_reservation_folio(tc.property_id, res.id)
+    target = _parse_target(args.what)
+    reason = args.reason.strip() or tc.state.user_message.strip()[:200] or "Correzione conto"
+    where = f"sul conto di {res.guest_name} (camera {res.room_number or '-'})"
+
+    if args.kind == "sconto":
+        if target == "payment":
+            return fail("Uno sconto si applica agli addebiti, non ai pagamenti.")
+        category = target or ChargeCategory.ROOM
+        net = sum(
+            (
+                e.amount if e.entry_type == FolioEntryType.CHARGE else -e.amount
+                for e in folio.entries
+                if e.charge_category == category
+                and e.entry_type in (FolioEntryType.CHARGE, FolioEntryType.ADJUSTMENT)
+            ),
+            Decimal("0.00"),
+        )
+        if net <= 0:
+            return fail(
+                f"Sul conto di {res.guest_name} non ci sono addebiti {CHARGE_IT[category]}."
+            )
+        if args.amount is not None:
+            amount = args.amount
+        elif args.percent is not None:
+            amount = (net * Decimal(str(args.percent)) / 100).quantize(Decimal("0.01"))
+        else:
+            return fail("Indica l'importo o la percentuale dello sconto.")
+        if amount > net:
+            return fail(
+                f"Lo sconto supera gli addebiti {CHARGE_IT[category]} del conto ({money(net)})."
+            )
+        approval = not has_min_role(tc.ctx.role, Role.BACK_OFFICE)
+        return await create_proposal(
+            tc,
+            action_type=ActionType.FOLIO_ADJUSTMENT,
+            payload={
+                "reservation_id": str(res.id),
+                "guest_name": res.guest_name,
+                "amount": str(amount),
+                "category": category.value,
+                "reason": reason,
+            },
+            summary=(
+                f"Sconto {CHARGE_IT[category]} {money(amount)} {where} · motivo: {reason}"
+                + (" · serve la Direzione" if approval else "")
+            ),
+            requires_manager_approval=approval,
+        )
+
+    wanted_type = FolioEntryType.PAYMENT if target == "payment" else FolioEntryType.CHARGE
+    lines = [
+        e
+        for e in folio.entries
+        if e.entry_type == wanted_type
+        and e.amount - e.reversed_amount > 0
+        and (target in (None, "payment") or e.charge_category == target)
+    ]
+    if target is None:
+        lines = [e for e in lines if e.charge_category != ChargeCategory.ROOM] or lines
+    if args.amount is not None:
+        exact = [e for e in lines if e.amount - e.reversed_amount == args.amount]
+        lines = exact or [e for e in lines if e.amount - e.reversed_amount >= args.amount]
+    if not lines:
+        return fail(
+            f"Non trovo sul conto di {res.guest_name} una riga da stornare"
+            + (f" per «{args.what}»" if args.what else "")
+            + ". Righe del conto: "
+            + "; ".join(
+                f"{e.description} {money(e.amount)}"
+                for e in folio.entries
+                if e.entry_type in (FolioEntryType.CHARGE, FolioEntryType.PAYMENT)
+            )
+        )
+    if target is None and len({e.charge_category for e in lines}) > 1:
+        return fail(
+            "Quale riga devo stornare? Indica cosa (what): "
+            + "; ".join(f"{e.description} {money(e.amount - e.reversed_amount)}" for e in lines)
+        )
+    line = max(lines, key=lambda e: e.posted_at)
+    remaining = line.amount - line.reversed_amount
+    amount = args.amount or remaining
+    label = "pagamento" if wanted_type == FolioEntryType.PAYMENT else "addebito"
+    partial = "" if amount == remaining else f" (parziale, riga da {money(remaining)})"
+    return await create_proposal(
+        tc,
+        action_type=ActionType.FOLIO_ADJUSTMENT,
+        payload={
+            "reservation_id": str(res.id),
+            "guest_name": res.guest_name,
+            "reverses_transaction_id": str(line.id),
+            "amount": str(amount),
+            "reason": reason,
+        },
+        summary=(
+            f"Storno {label} «{line.description}» {money(amount)}{partial} {where} · "
+            f"motivo: {reason}"
+        ),
+    )
+
+
+# --------------------------------------------------------------------------- chiusura giornata
+
+
+class ProposeCloseDayArgs(BaseModel):
+    day: LooseDate | None = None
+    mark_no_shows: bool = Field(default=True, description="Segna no show gli arrivi non presentati")
+    notes: str = Field(default="", max_length=500)
+
+
+async def propose_close_day(args: ProposeCloseDayArgs, tc: ToolContext) -> ToolResult:
+    day = args.day or date.today()
+    if day > date.today():
+        return fail("Non si può chiudere una giornata futura.")
+    audit = await tc.pms.get_night_audit(tc.property_id, day)
+    if audit.is_closed:
+        return fail(
+            f"La giornata del {day.isoformat()} è già stata chiusa"
+            + (f" da {audit.closed_by_name}." if audit.closed_by_name else ".")
+        )
+    parts = [f"Chiusura giornata {day.isoformat()}", f"incassi {money(audit.total_payments)}"]
+    if audit.pending_arrivals and args.mark_no_shows:
+        names = ", ".join(r.guest_name for r in audit.pending_arrivals[:6])
+        more = len(audit.pending_arrivals) - 6
+        parts.append(
+            f"{len(audit.pending_arrivals)} no show da segnare ({names}"
+            + (f" e altri {more})" if more > 0 else ")")
+        )
+    elif audit.pending_arrivals:
+        parts.append(f"{len(audit.pending_arrivals)} arrivi mancati lasciati aperti")
+    warnings = [w for w in audit.warnings if "no show" not in w]
+    return await create_proposal(
+        tc,
+        action_type=ActionType.CLOSE_BUSINESS_DAY,
+        payload={
+            "business_date": day.isoformat(),
+            "mark_no_shows": args.mark_no_shows,
+            "notes": args.notes.strip(),
+        },
+        summary=" · ".join(parts),
+        warnings=warnings,
+    )
+
+
 ACTION_TOOLS: list[ToolSpec] = [
     ToolSpec(
         "propose_room_move",
@@ -914,6 +1117,22 @@ ACTION_TOOLS: list[ToolSpec] = [
         "guest_name='Rossi', method='cash'.",
         ProposePaymentArgs,
         propose_payment,
+    ),
+    ToolSpec(
+        "propose_folio_adjustment",
+        "Scheda per stornare una riga sbagliata del conto (kind=storno, es. minibar addebitato "
+        "per errore, pagamento registrato male) o per fare uno sconto (kind=sconto, importo o "
+        "percentuale). Es. 'storna il minibar della 203' → room_number='203', kind='storno', "
+        "what='minibar'.",
+        ProposeFolioAdjustmentArgs,
+        propose_folio_adjustment,
+    ),
+    ToolSpec(
+        "propose_close_day",
+        "Scheda per la chiusura giornata (night audit): registra il report del giorno e segna "
+        "no show gli arrivi non presentati. Prima mostra il riepilogo con get_night_audit.",
+        ProposeCloseDayArgs,
+        propose_close_day,
     ),
     ToolSpec(
         "propose_service_ticket",

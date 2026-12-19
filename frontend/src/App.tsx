@@ -5,6 +5,7 @@ import {
   Building2,
   CalendarDays,
   FolderOpen,
+  MoonStar,
   Search,
   ShieldCheck,
   Sparkles,
@@ -21,6 +22,7 @@ import { FrontDeskView } from "@/components/FrontDeskView";
 import { InstantSearchView } from "@/components/InstantSearchView";
 import { LoginScreen } from "@/components/LoginScreen";
 import { ManagementInsightsView } from "@/components/ManagementInsightsView";
+import { NightAuditView } from "@/components/NightAuditView";
 import { OccupancyCalendarView } from "@/components/OccupancyCalendarView";
 import { formatRoleLabel, PropertyHeader } from "@/components/PropertySelector";
 import { ReservationFolioModal } from "@/components/ReservationFolioModal";
@@ -38,6 +40,7 @@ type WorkspaceTab =
   | "front_desk"
   | "calendar"
   | "rooms"
+  | "night_audit"
   | "revenue"
   | "copilot"
   | "search"
@@ -58,6 +61,7 @@ const NAV_ITEMS: NavItem[] = [
   { id: "front_desk", label: "Front Desk", group: "front_office", icon: Users },
   { id: "calendar", label: "Calendario", group: "front_office", icon: CalendarDays },
   { id: "rooms", label: "Quadro Camere", group: "front_office", icon: BedDouble },
+  { id: "night_audit", label: "Chiusura Giornata", group: "cashier_mgmt", icon: MoonStar },
   { id: "revenue", label: "Introiti & POS", group: "cashier_mgmt", icon: TrendingUp },
   {
     id: "management",
@@ -342,6 +346,12 @@ export function App() {
               <OccupancyCalendarView propertyId={activeMembership.property.id} />
             )}
             {effectiveTab === "rooms" && <RoomBoardView propertyId={activeMembership.property.id} />}
+            {effectiveTab === "night_audit" && (
+              <NightAuditView
+                propertyId={activeMembership.property.id}
+                onOpenReservation={setOmniboxReservationId}
+              />
+            )}
             {effectiveTab === "revenue" && (
               <RevenueDashboardView propertyId={activeMembership.property.id} />
             )}

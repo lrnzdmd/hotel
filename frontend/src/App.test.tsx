@@ -74,6 +74,77 @@ const EMPTY_FRONT_DESK = {
   departures: [],
 };
 
+const PENDING_GUEST = {
+  id: "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee",
+  property_id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+  guest_name: "Anna Verdi",
+  guest_email: null,
+  guest_phone: null,
+  adults: 1,
+  children: 0,
+  room_id: null,
+  room_number: "102",
+  check_in: "2026-12-16",
+  check_out: "2026-12-18",
+  nights: 2,
+  source: "direct",
+  partner_name: null,
+  rate_plan: "BAR",
+  nightly_rate: "150.00",
+  city_tax_per_night: "7.00",
+  total_charges: "314.00",
+  total_paid: "0.00",
+  balance_due: "314.00",
+  notes: null,
+  status: "confirmed",
+  created_at: "2026-12-10T10:00:00Z",
+};
+
+function nightAudit(closed: boolean) {
+  return {
+    business_date: "2026-12-16",
+    is_closed: closed,
+    closed_at: closed ? "2026-12-17T01:30:00Z" : null,
+    closed_by_name: closed ? "Chiara Ferri" : null,
+    close_notes: null,
+    total_rooms: 14,
+    occupied_rooms: 9,
+    occupancy_pct: 64.3,
+    in_house_count: 9,
+    arrivals_expected: 3,
+    arrivals_checked_in: 2,
+    departures_expected: 2,
+    departures_checked_out: 2,
+    pending_arrivals: closed ? [] : [PENDING_GUEST],
+    pending_departures: [],
+    unpaid_departures: [],
+    payments_by_method: [
+      { key: "cash", label: "Contanti", transaction_count: 2, total_amount: "180.00" },
+    ],
+    charges_by_category: [],
+    total_payments: "180.00",
+    total_charges: "0.00",
+    total_adjustments: "12.50",
+    adjustments: [
+      {
+        id: "ffffffff-ffff-ffff-ffff-ffffffffffff",
+        reservation_id: PENDING_GUEST.id,
+        guest_name: "Mario Rossi",
+        room_number: "203",
+        entry_type: "adjustment",
+        description: "Storno: Minibar",
+        reason: "Addebitato per errore",
+        amount: "12.50",
+        posted_by_name: "Chiara Ferri",
+        posted_at: "2026-12-16T18:00:00Z",
+      },
+    ],
+    dirty_rooms: 3,
+    open_tickets: 1,
+    warnings: closed ? [] : ["1 arrivi non registrati: verranno segnati no show alla chiusura (se confermi)."],
+  };
+}
+
 function jsonRes(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -175,6 +246,36 @@ describe("Hotel Copilot Frontend", () => {
     expect(logoutCall).toBeDefined();
     const logoutHeaders = new Headers(logoutCall?.[1]?.headers);
     expect(logoutHeaders.get("X-CSRF-Token")).toBe("rotated.csrf.token");
+  });
+
+  it("shows the end-of-day report and closes the business day after confirmation", async () => {
+    let closeBody: unknown = null;
+    mockAuthenticatedFetch((url, init) => {
+      if (url.includes("/pms/night-audit/close")) {
+        closeBody = JSON.parse(String(init?.body));
+        return jsonRes({ audit: nightAudit(true), marked_no_show: [PENDING_GUEST] });
+      }
+      if (url.includes("/pms/night-audit")) return jsonRes(nightAudit(closeBody !== null));
+      if (url === "/api/auth/csrf") return jsonRes({ csrf_token: "rotated.csrf.token" });
+      return null;
+    });
+
+    renderApp();
+    const user = userEvent.setup();
+    await screen.findByRole("heading", { name: "Grand Hotel Aurora" });
+    await user.click(screen.getByRole("button", { name: "Chiusura Giornata" }));
+
+    expect(await screen.findByText("Addebitato per errore")).toBeInTheDocument();
+    expect(screen.getByText(/verranno segnati no show/)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox")).toBeChecked();
+
+    await user.click(screen.getByRole("button", { name: "Chiudi giornata" }));
+    expect(closeBody).toBeNull(); // a second, explicit confirmation is required
+    await user.click(screen.getByRole("button", { name: "Sì, chiudi la giornata" }));
+
+    expect(await screen.findByText(/Segnati no show: Anna Verdi/)).toBeInTheDocument();
+    expect(closeBody).toMatchObject({ business_date: expect.any(String), mark_no_shows: true });
+    expect(screen.getByText(/Chiusa da Chiara Ferri/)).toBeInTheDocument();
   });
 
   it("runs instant search and displays page-cited results", async () => {

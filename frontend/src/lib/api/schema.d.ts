@@ -493,6 +493,69 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/properties/{property_id}/pms/reservations/{reservation_id}/folio/adjustments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Folio Adjustment
+         * @description Storno of a folio line (charge or payment) or a discount on a charge category.
+         *
+         *     Reversing a specific line (an input error) is open to every role; a free discount not
+         *     tied to a line requires Back Office or Manager.
+         */
+        post: operations["postFolioAdjustment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/properties/{property_id}/pms/night-audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Night Audit
+         * @description End-of-day report: pending arrivals/departures, cash-up by method, storni, open bills.
+         */
+        get: operations["getNightAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/properties/{property_id}/pms/night-audit/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Close Business Day
+         * @description Close the business day (chiusura giornata), optionally marking missing arrivals no show.
+         */
+        post: operations["closeBusinessDay"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/properties/{property_id}/pms/revenue/summary": {
         parameters: {
             query?: never;
@@ -766,7 +829,18 @@ export interface components {
          * ActionType
          * @enum {string}
          */
-        ActionType: "move_guest_room" | "create_ticket" | "request_upgrade_approval" | "check_in" | "check_out" | "create_reservation" | "update_reservation" | "cancel_reservation" | "mark_no_show" | "late_checkout" | "post_folio_charge" | "record_payment" | "update_housekeeping" | "update_ticket_status";
+        ActionType: "move_guest_room" | "create_ticket" | "request_upgrade_approval" | "check_in" | "check_out" | "create_reservation" | "update_reservation" | "cancel_reservation" | "mark_no_show" | "late_checkout" | "post_folio_charge" | "record_payment" | "update_housekeeping" | "update_ticket_status" | "folio_adjustment" | "close_business_day";
+        /** AmountByCategoryResponse */
+        AmountByCategoryResponse: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Transaction Count */
+            transaction_count: number;
+            /** Total Amount */
+            total_amount: string;
+        };
         /** AnalyticsOverviewResponse */
         AnalyticsOverviewResponse: {
             /** Period Days */
@@ -813,6 +887,37 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /** AuditFolioLineResponse */
+        AuditFolioLineResponse: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Reservation Id
+             * Format: uuid
+             */
+            reservation_id: string;
+            /** Guest Name */
+            guest_name: string;
+            /** Room Number */
+            room_number: string | null;
+            entry_type: components["schemas"]["FolioEntryType"];
+            /** Description */
+            description: string;
+            /** Reason */
+            reason: string | null;
+            /** Amount */
+            amount: string;
+            /** Posted By Name */
+            posted_by_name: string | null;
+            /**
+             * Posted At
+             * Format: date-time
+             */
+            posted_at: string;
         };
         /** AuditLogResponse */
         AuditLogResponse: {
@@ -1108,10 +1213,23 @@ export interface components {
             valid_to?: string | null;
         };
         /**
+         * FolioAdjustmentRequest
+         * @description Storno of one folio line (`reverses_transaction_id`) or a discount on a category.
+         */
+        FolioAdjustmentRequest: {
+            /** Reason */
+            reason: string;
+            /** Reverses Transaction Id */
+            reverses_transaction_id?: string | null;
+            /** Amount */
+            amount?: number | string | null;
+            charge_category?: components["schemas"]["ChargeCategory"] | null;
+        };
+        /**
          * FolioEntryType
          * @enum {string}
          */
-        FolioEntryType: "charge" | "payment";
+        FolioEntryType: "charge" | "payment" | "adjustment" | "refund";
         /** FolioTransactionCreateRequest */
         FolioTransactionCreateRequest: {
             entry_type: components["schemas"]["FolioEntryType"];
@@ -1155,6 +1273,15 @@ export interface components {
              * Format: date-time
              */
             posted_at: string;
+            /** Reverses Id */
+            reverses_id?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /**
+             * Reversed Amount
+             * @default 0.00
+             */
+            reversed_amount: string;
         };
         /** FrontDeskTodayResponse */
         FrontDeskTodayResponse: {
@@ -1221,6 +1348,83 @@ export interface components {
             email: string;
             /** Password */
             password: string;
+        };
+        /** NightAuditCloseRequest */
+        NightAuditCloseRequest: {
+            /**
+             * Business Date
+             * Format: date
+             */
+            business_date: string;
+            /**
+             * Mark No Shows
+             * @default true
+             */
+            mark_no_shows: boolean;
+            /** Notes */
+            notes?: string | null;
+        };
+        /** NightAuditCloseResponse */
+        NightAuditCloseResponse: {
+            audit: components["schemas"]["NightAuditResponse"];
+            /** Marked No Show */
+            marked_no_show: components["schemas"]["ReservationResponse"][];
+        };
+        /** NightAuditResponse */
+        NightAuditResponse: {
+            /**
+             * Business Date
+             * Format: date
+             */
+            business_date: string;
+            /** Is Closed */
+            is_closed: boolean;
+            /** Closed At */
+            closed_at: string | null;
+            /** Closed By Name */
+            closed_by_name: string | null;
+            /** Close Notes */
+            close_notes: string | null;
+            /** Total Rooms */
+            total_rooms: number;
+            /** Occupied Rooms */
+            occupied_rooms: number;
+            /** Occupancy Pct */
+            occupancy_pct: number;
+            /** In House Count */
+            in_house_count: number;
+            /** Arrivals Expected */
+            arrivals_expected: number;
+            /** Arrivals Checked In */
+            arrivals_checked_in: number;
+            /** Departures Expected */
+            departures_expected: number;
+            /** Departures Checked Out */
+            departures_checked_out: number;
+            /** Pending Arrivals */
+            pending_arrivals: components["schemas"]["ReservationResponse"][];
+            /** Pending Departures */
+            pending_departures: components["schemas"]["ReservationResponse"][];
+            /** Unpaid Departures */
+            unpaid_departures: components["schemas"]["ReservationResponse"][];
+            /** Payments By Method */
+            payments_by_method: components["schemas"]["AmountByCategoryResponse"][];
+            /** Charges By Category */
+            charges_by_category: components["schemas"]["AmountByCategoryResponse"][];
+            /** Total Payments */
+            total_payments: string;
+            /** Total Charges */
+            total_charges: string;
+            /** Total Adjustments */
+            total_adjustments: string;
+            /** Adjustments */
+            adjustments: components["schemas"]["AuditFolioLineResponse"][];
+            /** Dirty Rooms */
+            dirty_rooms: number;
+            /** Open Tickets */
+            open_tickets: number;
+            /** Warnings */
+            warnings: string[];
         };
         /** OccupancyCalendarResponse */
         OccupancyCalendarResponse: {
@@ -2785,6 +2989,110 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FolioTransactionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    postFolioAdjustment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                reservation_id: string;
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FolioAdjustmentRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolioTransactionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    getNightAudit: {
+        parameters: {
+            query?: {
+                business_date?: string | null;
+            };
+            header?: never;
+            path: {
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NightAuditResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    closeBusinessDay: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                property_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NightAuditCloseRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NightAuditCloseResponse"];
                 };
             };
             /** @description Validation Error */

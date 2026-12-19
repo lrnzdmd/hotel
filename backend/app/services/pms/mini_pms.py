@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Select, case, func, select
+from sqlalchemy import ColumnElement, Select, case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -23,13 +25,17 @@ from app.models.enums import (
     TicketStatus,
     is_room_upgrade,
 )
-from app.models.pms import FolioTransaction, Reservation, Room, ServiceTicket
+from app.models.pms import FolioTransaction, NightAudit, Reservation, Room, ServiceTicket
 from app.services.pms.base import (
+    AmountByCategoryDTO,
+    AuditFolioLineDTO,
     CardBrandBreakdownDTO,
     ChannelRevenueDTO,
     DailyOccupancyDTO,
     FolioTransactionDTO,
     FrontDeskTodayDTO,
+    NightAuditCloseResult,
+    NightAuditDTO,
     OccupancyCalendarDTO,
     PaymentMethodBreakdownDTO,
     PMSConflictError,
@@ -69,6 +75,17 @@ CARD_BRAND_LABELS: dict[CardBrand, str] = {
     CardBrand.OTHER: "Altra Carta",
 }
 
+CHARGE_CATEGORY_LABELS: dict[ChargeCategory, str] = {
+    ChargeCategory.ROOM: "Camera",
+    ChargeCategory.BREAKFAST: "Colazione",
+    ChargeCategory.FNB: "Bar / Ristorante",
+    ChargeCategory.MINIBAR: "Minibar",
+    ChargeCategory.SPA: "Spa",
+    ChargeCategory.CITY_TAX: "Tassa di soggiorno",
+    ChargeCategory.LATE_CHECKOUT: "Late check-out",
+    ChargeCategory.OTHER: "Altro",
+}
+
 CHANNEL_LABELS: dict[ReservationSource, str] = {
     ReservationSource.DIRECT: "Diretto",
     ReservationSource.OTA: "OTA",
@@ -80,6 +97,61 @@ CHANNEL_LABELS: dict[ReservationSource, str] = {
 
 def _q2(val: Decimal) -> Decimal:
     return val.quantize(Decimal("0.01"))
+
+
+def _net_charges_expr() -> ColumnElement[Any]:
+    """SUM of charges minus storni/sconti (adjustments)."""
+    return func.coalesce(
+        func.sum(
+            case(
+                (
+                    FolioTransaction.entry_type == FolioEntryType.CHARGE.value,
+                    FolioTransaction.amount,
+                ),
+                (
+                    FolioTransaction.entry_type == FolioEntryType.ADJUSTMENT.value,
+                    -FolioTransaction.amount,
+                ),
+                else_=0,
+            )
+        ),
+        0,
+    )
+
+
+def _net_paid_expr() -> ColumnElement[Any]:
+    """SUM of payments minus refunds (storni di pagamento)."""
+    return func.coalesce(
+        func.sum(
+            case(
+                (
+                    FolioTransaction.entry_type == FolioEntryType.PAYMENT.value,
+                    FolioTransaction.amount,
+                ),
+                (
+                    FolioTransaction.entry_type == FolioEntryType.REFUND.value,
+                    -FolioTransaction.amount,
+                ),
+                else_=0,
+            )
+        ),
+        0,
+    )
+
+
+def _net_folio_totals(entries: Iterable[FolioTransaction]) -> tuple[Decimal, Decimal]:
+    charges = Decimal("0.00")
+    paid = Decimal("0.00")
+    for e in entries:
+        if e.entry_type == FolioEntryType.CHARGE.value:
+            charges += e.amount
+        elif e.entry_type == FolioEntryType.ADJUSTMENT.value:
+            charges -= e.amount
+        elif e.entry_type == FolioEntryType.PAYMENT.value:
+            paid += e.amount
+        elif e.entry_type == FolioEntryType.REFUND.value:
+            paid -= e.amount
+    return _q2(charges), _q2(paid)
 
 
 def _to_reservation_dto(
@@ -121,7 +193,9 @@ def _to_reservation_dto(
     )
 
 
-def _to_folio_dto(entry: FolioTransaction) -> FolioTransactionDTO:
+def _to_folio_dto(
+    entry: FolioTransaction, reversed_amount: Decimal = Decimal("0.00")
+) -> FolioTransactionDTO:
     return FolioTransactionDTO(
         id=entry.id,
         property_id=entry.property_id,
@@ -134,6 +208,9 @@ def _to_folio_dto(entry: FolioTransaction) -> FolioTransactionDTO:
         amount=_q2(entry.amount),
         posted_by=entry.posted_by,
         posted_at=entry.posted_at,
+        reverses_id=entry.reverses_id,
+        reason=entry.reason,
+        reversed_amount=_q2(reversed_amount),
     )
 
 
@@ -172,30 +249,8 @@ class MiniPMSAdapter:
     ) -> dict[UUID, tuple[Decimal, Decimal]]:
         if not reservation_ids:
             return {}
-        charge_sum = func.coalesce(
-            func.sum(
-                case(
-                    (
-                        FolioTransaction.entry_type == FolioEntryType.CHARGE.value,
-                        FolioTransaction.amount,
-                    ),
-                    else_=0,
-                )
-            ),
-            0,
-        )
-        paid_sum = func.coalesce(
-            func.sum(
-                case(
-                    (
-                        FolioTransaction.entry_type == FolioEntryType.PAYMENT.value,
-                        FolioTransaction.amount,
-                    ),
-                    else_=0,
-                )
-            ),
-            0,
-        )
+        charge_sum = _net_charges_expr()
+        paid_sum = _net_paid_expr()
         stmt = (
             select(FolioTransaction.reservation_id, charge_sum, paid_sum)
             .where(
@@ -1067,21 +1122,22 @@ class MiniPMSAdapter:
         if res is None:
             raise PMSNotFoundError("Reservation not found")
 
-        charges = sum(
-            (e.amount for e in res.folio_entries if e.entry_type == FolioEntryType.CHARGE.value),
-            Decimal("0.00"),
-        )
-        paid = sum(
-            (e.amount for e in res.folio_entries if e.entry_type == FolioEntryType.PAYMENT.value),
-            Decimal("0.00"),
-        )
+        reversed_by_line: dict[UUID, Decimal] = {}
+        for e in res.folio_entries:
+            if e.reverses_id is not None:
+                reversed_by_line[e.reverses_id] = (
+                    reversed_by_line.get(e.reverses_id, Decimal("0.00")) + e.amount
+                )
         return ReservationFolioDTO(
             reservation=_to_reservation_dto(
                 res,
                 res.room.number if res.room else None,
-                (_q2(charges), _q2(paid)),
+                _net_folio_totals(res.folio_entries),
             ),
-            entries=[_to_folio_dto(e) for e in res.folio_entries],
+            entries=[
+                _to_folio_dto(e, reversed_by_line.get(e.id, Decimal("0.00")))
+                for e in sorted(res.folio_entries, key=lambda x: x.posted_at)
+            ],
         )
 
     async def post_folio_transaction(
@@ -1100,6 +1156,9 @@ class MiniPMSAdapter:
     ) -> FolioTransactionDTO:
         if amount <= 0:
             raise PMSConflictError("Transaction amount must be positive")
+
+        if entry_type in (FolioEntryType.ADJUSTMENT, FolioEntryType.REFUND):
+            raise PMSConflictError("Storni e sconti si registrano con la funzione Storna / Sconto.")
 
         if entry_type == FolioEntryType.CHARGE and charge_category is None:
             raise PMSConflictError("charge_category is required for folio charges")
@@ -1167,6 +1226,525 @@ class MiniPMSAdapter:
         await self._db.refresh(entry)
         return _to_folio_dto(entry)
 
+    # ------------------------------------------------------------------ storni / sconti
+
+    async def post_folio_adjustment(
+        self,
+        property_id: UUID,
+        reservation_id: UUID,
+        *,
+        reason: str,
+        reverses_transaction_id: UUID | None = None,
+        amount: Decimal | None = None,
+        charge_category: ChargeCategory | None = None,
+        actor_user_id: UUID | None = None,
+        auto_commit: bool = True,
+    ) -> FolioTransactionDTO:
+        clean_reason = reason.strip()
+        if len(clean_reason) < 3:
+            raise PMSConflictError("Scrivi il motivo dello storno o dello sconto.")
+        if amount is not None and amount <= 0:
+            raise PMSConflictError("L'importo deve essere maggiore di zero.")
+
+        res = (
+            await self._db.execute(
+                self._maybe_for_update(
+                    select(Reservation).where(
+                        Reservation.id == reservation_id,
+                        Reservation.property_id == property_id,
+                    )
+                )
+            )
+        ).scalar_one_or_none()
+        if res is None:
+            raise PMSNotFoundError("Reservation not found")
+
+        entries = (
+            (
+                await self._db.execute(
+                    select(FolioTransaction).where(
+                        FolioTransaction.reservation_id == res.id,
+                        FolioTransaction.property_id == property_id,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+        if reverses_transaction_id is not None:
+            original = next((e for e in entries if e.id == reverses_transaction_id), None)
+            if original is None:
+                raise PMSNotFoundError("Riga non trovata sul conto di questa prenotazione.")
+            if original.entry_type not in (
+                FolioEntryType.CHARGE.value,
+                FolioEntryType.PAYMENT.value,
+            ):
+                raise PMSConflictError("Si possono stornare solo addebiti e incassi.")
+            already = sum(
+                (e.amount for e in entries if e.reverses_id == original.id), Decimal("0.00")
+            )
+            remaining = _q2(original.amount - already)
+            if remaining <= 0:
+                raise PMSConflictError("Questa riga è già stata stornata per intero.")
+            value = _q2(amount) if amount is not None else remaining
+            if value > remaining:
+                raise PMSConflictError(
+                    f"Lo storno supera quanto resta sulla riga (massimo € {remaining})."
+                )
+            is_payment = original.entry_type == FolioEntryType.PAYMENT.value
+            entry = FolioTransaction(
+                property_id=property_id,
+                reservation_id=res.id,
+                entry_type=(
+                    FolioEntryType.REFUND.value if is_payment else FolioEntryType.ADJUSTMENT.value
+                ),
+                charge_category=None if is_payment else original.charge_category,
+                payment_method=original.payment_method if is_payment else None,
+                card_brand=original.card_brand if is_payment else None,
+                description=f"Storno: {original.description}"[:300],
+                amount=value,
+                reverses_id=original.id,
+                reason=clean_reason[:300],
+                posted_by=actor_user_id,
+            )
+        else:
+            if charge_category is None:
+                raise PMSConflictError("Indica su quale voce fare lo sconto.")
+            if amount is None:
+                raise PMSConflictError("Indica l'importo dello sconto.")
+            net_in_category = Decimal("0.00")
+            for e in entries:
+                if e.charge_category != charge_category.value:
+                    continue
+                if e.entry_type == FolioEntryType.CHARGE.value:
+                    net_in_category += e.amount
+                elif e.entry_type == FolioEntryType.ADJUSTMENT.value:
+                    net_in_category -= e.amount
+            net_in_category = _q2(net_in_category)
+            value = _q2(amount)
+            if value > net_in_category:
+                raise PMSConflictError(
+                    f"Lo sconto supera gli addebiti «{CHARGE_CATEGORY_LABELS[charge_category]}» "
+                    f"del conto (massimo € {max(net_in_category, Decimal('0.00'))})."
+                )
+            entry = FolioTransaction(
+                property_id=property_id,
+                reservation_id=res.id,
+                entry_type=FolioEntryType.ADJUSTMENT.value,
+                charge_category=charge_category.value,
+                description=f"Sconto {CHARGE_CATEGORY_LABELS[charge_category]}"[:300],
+                amount=value,
+                reason=clean_reason[:300],
+                posted_by=actor_user_id,
+            )
+
+        self._db.add(entry)
+        await self._db.flush()
+        if actor_user_id is not None:
+            self._db.add(
+                AuditEvent(
+                    property_id=property_id,
+                    actor_id=actor_user_id,
+                    event_type="pms.folio.adjusted",
+                    target_type="reservation",
+                    target_id=str(res.id),
+                    event_metadata={
+                        "entry_type": entry.entry_type,
+                        "amount": str(entry.amount),
+                        "charge_category": entry.charge_category,
+                        "reverses_id": str(entry.reverses_id) if entry.reverses_id else None,
+                        "reason": entry.reason,
+                    },
+                )
+            )
+        await self._db.flush()
+        if auto_commit:
+            await self._db.commit()
+        await self._db.refresh(entry)
+        return _to_folio_dto(entry)
+
+    # ------------------------------------------------------------------ night audit
+
+    async def get_night_audit(self, property_id: UUID, business_date: date) -> NightAuditDTO:
+        closed = (
+            await self._db.execute(
+                select(NightAudit)
+                .options(selectinload(NightAudit.closer))
+                .where(
+                    NightAudit.property_id == property_id,
+                    NightAudit.business_date == business_date,
+                )
+            )
+        ).scalar_one_or_none()
+
+        rooms = (
+            (await self._db.execute(select(Room).where(Room.property_id == property_id)))
+            .scalars()
+            .all()
+        )
+        reservations = (
+            (
+                await self._db.execute(
+                    select(Reservation)
+                    .options(selectinload(Reservation.room))
+                    .where(
+                        Reservation.property_id == property_id,
+                        Reservation.status.in_(NON_CANCELLED_STATUSES),
+                        Reservation.check_in <= business_date,
+                        Reservation.check_out >= business_date,
+                    )
+                    .order_by(Reservation.check_in.asc(), Reservation.guest_name.asc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        # Departed guests who still owe money (any date up to the business day).
+        departed = (
+            (
+                await self._db.execute(
+                    select(Reservation)
+                    .options(selectinload(Reservation.room))
+                    .where(
+                        Reservation.property_id == property_id,
+                        Reservation.status == ReservationStatus.CHECKED_OUT.value,
+                        Reservation.check_out <= business_date,
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        # Bookings that should have arrived on/before the business day but never did.
+        overdue = (
+            (
+                await self._db.execute(
+                    select(Reservation)
+                    .options(selectinload(Reservation.room))
+                    .where(
+                        Reservation.property_id == property_id,
+                        Reservation.status == ReservationStatus.CONFIRMED.value,
+                        Reservation.check_in <= business_date,
+                    )
+                    .order_by(Reservation.check_in.asc(), Reservation.guest_name.asc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        # Guests who should have left by the business day but are still checked in.
+        overdue_departures = (
+            (
+                await self._db.execute(
+                    select(Reservation)
+                    .options(selectinload(Reservation.room))
+                    .where(
+                        Reservation.property_id == property_id,
+                        Reservation.status == ReservationStatus.CHECKED_IN.value,
+                        Reservation.check_out <= business_date,
+                    )
+                    .order_by(Reservation.check_out.asc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        all_ids = list({r.id for r in (*reservations, *departed, *overdue, *overdue_departures)})
+        totals = await self._folio_totals_by_reservation(property_id, all_ids)
+
+        def dto(r: Reservation) -> ReservationDTO:
+            return _to_reservation_dto(r, r.room.number if r.room else None, totals.get(r.id))
+
+        arrivals_expected = sum(1 for r in reservations if r.check_in == business_date)
+        arrivals_checked_in = sum(
+            1
+            for r in reservations
+            if r.check_in == business_date and r.status != ReservationStatus.CONFIRMED.value
+        )
+        departures_expected = sum(
+            1
+            for r in reservations
+            if r.check_out == business_date and r.status != ReservationStatus.CONFIRMED.value
+        )
+        departures_checked_out = sum(
+            1
+            for r in reservations
+            if r.check_out == business_date and r.status == ReservationStatus.CHECKED_OUT.value
+        )
+        pending_arrivals = [dto(r) for r in overdue]
+        pending_departures = [dto(r) for r in overdue_departures]
+        unpaid_departures = [
+            d for d in (dto(r) for r in departed) if d.balance_due > Decimal("0.00")
+        ]
+        unpaid_departures.sort(key=lambda d: d.check_out, reverse=True)
+
+        # The night of `business_date` is sold if a stay covers it.
+        night_room_ids = {
+            r.room_id
+            for r in reservations
+            if r.room_id is not None
+            and r.check_in <= business_date < r.check_out
+            and r.status
+            in (ReservationStatus.CHECKED_IN.value, ReservationStatus.CHECKED_OUT.value)
+        }
+        in_house_count = sum(
+            1 for r in reservations if r.status == ReservationStatus.CHECKED_IN.value
+        )
+        total_rooms = len(rooms)
+        occupied_rooms = len(night_room_ids)
+
+        start_dt = datetime.combine(business_date, time.min, tzinfo=UTC)
+        end_dt = start_dt + timedelta(days=1)
+        day_lines = (
+            (
+                await self._db.execute(
+                    select(FolioTransaction)
+                    .options(
+                        selectinload(FolioTransaction.reservation).selectinload(Reservation.room),
+                        selectinload(FolioTransaction.poster),
+                    )
+                    .where(
+                        FolioTransaction.property_id == property_id,
+                        FolioTransaction.posted_at >= start_dt,
+                        FolioTransaction.posted_at < end_dt,
+                    )
+                    .order_by(FolioTransaction.posted_at.asc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        pay: dict[PaymentMethod, list[Decimal | int]] = {
+            m: [0, Decimal("0.00")] for m in PaymentMethod
+        }
+        chg: dict[ChargeCategory, list[Decimal | int]] = {
+            c: [0, Decimal("0.00")] for c in ChargeCategory
+        }
+        total_adjustments = Decimal("0.00")
+        adjustment_lines: list[AuditFolioLineDTO] = []
+        for tx in day_lines:
+            if tx.entry_type == FolioEntryType.PAYMENT.value:
+                bucket = pay[PaymentMethod(tx.payment_method or PaymentMethod.CASH.value)]
+                bucket[0] = int(bucket[0]) + 1
+                bucket[1] = Decimal(bucket[1]) + tx.amount
+            elif tx.entry_type == FolioEntryType.REFUND.value:
+                bucket = pay[PaymentMethod(tx.payment_method or PaymentMethod.CASH.value)]
+                bucket[1] = Decimal(bucket[1]) - tx.amount
+            elif tx.entry_type == FolioEntryType.CHARGE.value:
+                bucket = chg[ChargeCategory(tx.charge_category or ChargeCategory.OTHER.value)]
+                bucket[0] = int(bucket[0]) + 1
+                bucket[1] = Decimal(bucket[1]) + tx.amount
+            elif tx.entry_type == FolioEntryType.ADJUSTMENT.value:
+                bucket = chg[ChargeCategory(tx.charge_category or ChargeCategory.OTHER.value)]
+                bucket[1] = Decimal(bucket[1]) - tx.amount
+            if tx.entry_type in (FolioEntryType.ADJUSTMENT.value, FolioEntryType.REFUND.value):
+                total_adjustments += tx.amount
+                res_obj = tx.reservation
+                adjustment_lines.append(
+                    AuditFolioLineDTO(
+                        id=tx.id,
+                        reservation_id=tx.reservation_id,
+                        guest_name=res_obj.guest_name if res_obj else "Ospite",
+                        room_number=res_obj.room.number if res_obj and res_obj.room else None,
+                        entry_type=FolioEntryType(tx.entry_type),
+                        description=tx.description,
+                        reason=tx.reason,
+                        amount=_q2(tx.amount),
+                        posted_by_name=tx.poster.full_name if tx.poster else None,
+                        posted_at=tx.posted_at,
+                    )
+                )
+
+        payments_by_method = [
+            AmountByCategoryDTO(
+                key=m.value,
+                label=PAYMENT_METHOD_LABELS[m],
+                transaction_count=int(v[0]),
+                total_amount=_q2(Decimal(v[1])),
+            )
+            for m, v in pay.items()
+            if int(v[0]) > 0 or Decimal(v[1]) != 0
+        ]
+        charges_by_category = [
+            AmountByCategoryDTO(
+                key=c.value,
+                label=CHARGE_CATEGORY_LABELS[c],
+                transaction_count=int(v[0]),
+                total_amount=_q2(Decimal(v[1])),
+            )
+            for c, v in chg.items()
+            if int(v[0]) > 0 or Decimal(v[1]) != 0
+        ]
+        dirty_rooms = sum(
+            1 for r in rooms if r.housekeeping_status == HousekeepingStatus.DIRTY.value
+        )
+        open_tickets = int(
+            (
+                await self._db.execute(
+                    select(func.count(ServiceTicket.id)).where(
+                        ServiceTicket.property_id == property_id,
+                        ServiceTicket.status != TicketStatus.DONE.value,
+                    )
+                )
+            ).scalar_one()
+        )
+
+        warnings: list[str] = []
+        if pending_arrivals:
+            warnings.append(
+                f"{len(pending_arrivals)} arrivi non registrati: verranno segnati no show "
+                "alla chiusura (se confermi)."
+            )
+        if pending_departures:
+            warnings.append(
+                f"{len(pending_departures)} ospiti dovevano partire ma risultano ancora in casa: "
+                "fai il check-out o prolunga il soggiorno."
+            )
+        if unpaid_departures:
+            warnings.append(
+                f"{len(unpaid_departures)} ospiti partiti con il conto ancora da saldare."
+            )
+        if adjustment_lines:
+            warnings.append(
+                f"{len(adjustment_lines)} storni/sconti registrati oggi "
+                f"(€{_q2(total_adjustments)}): controlla i motivi."
+            )
+
+        return NightAuditDTO(
+            business_date=business_date,
+            is_closed=closed is not None,
+            closed_at=closed.closed_at if closed else None,
+            closed_by_name=closed.closer.full_name if closed and closed.closer else None,
+            close_notes=closed.notes if closed else None,
+            total_rooms=total_rooms,
+            occupied_rooms=occupied_rooms,
+            occupancy_pct=(
+                round(occupied_rooms / total_rooms * 100.0, 1) if total_rooms > 0 else 0.0
+            ),
+            in_house_count=in_house_count,
+            arrivals_expected=arrivals_expected,
+            arrivals_checked_in=arrivals_checked_in,
+            departures_expected=departures_expected,
+            departures_checked_out=departures_checked_out,
+            pending_arrivals=pending_arrivals,
+            pending_departures=pending_departures,
+            unpaid_departures=unpaid_departures[:30],
+            payments_by_method=payments_by_method,
+            charges_by_category=charges_by_category,
+            total_payments=_q2(sum((p.total_amount for p in payments_by_method), Decimal(0))),
+            total_charges=_q2(sum((c.total_amount for c in charges_by_category), Decimal(0))),
+            total_adjustments=_q2(total_adjustments),
+            adjustments=adjustment_lines,
+            dirty_rooms=dirty_rooms,
+            open_tickets=open_tickets,
+            warnings=warnings,
+        )
+
+    async def close_business_day(
+        self,
+        property_id: UUID,
+        business_date: date,
+        *,
+        actor_user_id: UUID,
+        mark_no_shows: bool = True,
+        notes: str | None = None,
+        auto_commit: bool = True,
+    ) -> NightAuditCloseResult:
+        if business_date > date.today():
+            raise PMSConflictError("Non si può chiudere una giornata futura.")
+        existing = (
+            await self._db.execute(
+                select(NightAudit.id).where(
+                    NightAudit.property_id == property_id,
+                    NightAudit.business_date == business_date,
+                )
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            raise PMSConflictError(
+                f"La giornata del {business_date.strftime('%d/%m/%Y')} è già stata chiusa."
+            )
+
+        marked: list[ReservationDTO] = []
+        if mark_no_shows:
+            overdue = (
+                (
+                    await self._db.execute(
+                        self._maybe_for_update(
+                            select(Reservation)
+                            .options(selectinload(Reservation.room))
+                            .where(
+                                Reservation.property_id == property_id,
+                                Reservation.status == ReservationStatus.CONFIRMED.value,
+                                Reservation.check_in <= business_date,
+                            )
+                        )
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            stamp = business_date.isoformat()
+            for res in overdue:
+                res.status = ReservationStatus.NO_SHOW.value
+                res.notes = (
+                    f"{(res.notes or '').strip()}\n[{stamp}] No show (chiusura giornata)".strip()
+                )
+                marked.append(_to_reservation_dto(res, res.room.number if res.room else None))
+            await self._db.flush()
+
+        report = await self.get_night_audit(property_id, business_date)
+        audit = NightAudit(
+            property_id=property_id,
+            business_date=business_date,
+            closed_by=actor_user_id,
+            notes=notes.strip() if notes and notes.strip() else None,
+            summary={
+                "occupied_rooms": report.occupied_rooms,
+                "total_rooms": report.total_rooms,
+                "occupancy_pct": report.occupancy_pct,
+                "arrivals_expected": report.arrivals_expected,
+                "arrivals_checked_in": report.arrivals_checked_in,
+                "departures_expected": report.departures_expected,
+                "departures_checked_out": report.departures_checked_out,
+                "total_payments": str(report.total_payments),
+                "total_charges": str(report.total_charges),
+                "total_adjustments": str(report.total_adjustments),
+                "payments_by_method": {
+                    p.key: str(p.total_amount) for p in report.payments_by_method
+                },
+                "charges_by_category": {
+                    c.key: str(c.total_amount) for c in report.charges_by_category
+                },
+                "pending_departures": [d.guest_name for d in report.pending_departures],
+                "unpaid_departures": len(report.unpaid_departures),
+                "marked_no_show": [m.guest_name for m in marked],
+                "warnings": report.warnings,
+            },
+        )
+        self._db.add(audit)
+        self._db.add(
+            AuditEvent(
+                property_id=property_id,
+                actor_id=actor_user_id,
+                event_type="pms.night_audit.closed",
+                target_type="business_day",
+                target_id=business_date.isoformat(),
+                event_metadata={
+                    "marked_no_show": [str(m.id) for m in marked],
+                    "total_payments": str(report.total_payments),
+                },
+            )
+        )
+        await self._db.flush()
+        if auto_commit:
+            await self._db.commit()
+        return NightAuditCloseResult(
+            audit=await self.get_night_audit(property_id, business_date),
+            marked_no_show=marked,
+        )
+
     async def get_revenue_summary(
         self,
         property_id: UUID,
@@ -1229,16 +1807,6 @@ class MiniPMSAdapter:
             if available_room_nights > 0
             else 0.0
         )
-        adr = (
-            _q2(total_room_revenue / occupied_room_nights)
-            if occupied_room_nights > 0
-            else Decimal("0.00")
-        )
-        revpar = (
-            _q2(total_room_revenue / available_room_nights)
-            if available_room_nights > 0
-            else Decimal("0.00")
-        )
 
         start_dt = datetime.combine(start_d, time.min, tzinfo=UTC)
         end_dt = datetime.combine(window_end_excl, time.min, tzinfo=UTC)
@@ -1263,6 +1831,7 @@ class MiniPMSAdapter:
 
         total_extras = Decimal("0.00")
         total_city_tax = Decimal("0.00")
+        room_adjustments = Decimal("0.00")
         total_collected = Decimal("0.00")
         method_totals: dict[PaymentMethod, tuple[int, Decimal]] = {
             m: (0, Decimal("0.00")) for m in PaymentMethod
@@ -1278,6 +1847,22 @@ class MiniPMSAdapter:
                     total_city_tax += tx.amount
                 elif tx.charge_category != ChargeCategory.ROOM.value:
                     total_extras += tx.amount
+            elif tx.entry_type == FolioEntryType.ADJUSTMENT.value:
+                if tx.charge_category == ChargeCategory.CITY_TAX.value:
+                    total_city_tax -= tx.amount
+                elif tx.charge_category == ChargeCategory.ROOM.value:
+                    room_adjustments += tx.amount
+                else:
+                    total_extras -= tx.amount
+            elif tx.entry_type == FolioEntryType.REFUND.value:
+                total_collected -= tx.amount
+                pm = PaymentMethod(tx.payment_method or PaymentMethod.CASH.value)
+                cnt, amt = method_totals[pm]
+                method_totals[pm] = (cnt, _q2(amt - tx.amount))
+                refund_brand = CardBrand(tx.card_brand) if tx.card_brand else None
+                if pm == PaymentMethod.CARD and refund_brand is not None:
+                    b_cnt, b_amt = brand_totals[refund_brand]
+                    brand_totals[refund_brand] = (b_cnt, _q2(b_amt - tx.amount))
             elif tx.entry_type == FolioEntryType.PAYMENT.value:
                 total_collected += tx.amount
                 pm = PaymentMethod(tx.payment_method or PaymentMethod.CASH.value)
@@ -1305,35 +1890,23 @@ class MiniPMSAdapter:
                         )
                     )
 
+        # Room revenue is rate x nights; room discounts/storni posted in the window reduce it.
+        total_room_revenue = max(Decimal("0.00"), total_room_revenue - room_adjustments)
+        adr = (
+            _q2(total_room_revenue / occupied_room_nights)
+            if occupied_room_nights > 0
+            else Decimal("0.00")
+        )
+        revpar = (
+            _q2(total_room_revenue / available_room_nights)
+            if available_room_nights > 0
+            else Decimal("0.00")
+        )
+
         # Open balance across all non-cancelled active/departed reservations
         all_folio_sums = (
             await self._db.execute(
-                select(
-                    func.coalesce(
-                        func.sum(
-                            case(
-                                (
-                                    FolioTransaction.entry_type == FolioEntryType.CHARGE.value,
-                                    FolioTransaction.amount,
-                                ),
-                                else_=0,
-                            )
-                        ),
-                        0,
-                    ),
-                    func.coalesce(
-                        func.sum(
-                            case(
-                                (
-                                    FolioTransaction.entry_type == FolioEntryType.PAYMENT.value,
-                                    FolioTransaction.amount,
-                                ),
-                                else_=0,
-                            )
-                        ),
-                        0,
-                    ),
-                )
+                select(_net_charges_expr(), _net_paid_expr())
                 .join(Reservation, Reservation.id == FolioTransaction.reservation_id)
                 .where(
                     FolioTransaction.property_id == property_id,

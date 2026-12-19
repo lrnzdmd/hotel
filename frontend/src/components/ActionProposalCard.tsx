@@ -11,9 +11,11 @@ import {
   Crown,
   LogIn,
   LogOut,
+  MoonStar,
   type LucideIcon,
   Receipt,
   ShieldAlert,
+  Undo2,
   Sparkles,
   UserX,
   Wrench,
@@ -59,6 +61,8 @@ const ACTION_META: Record<ActionType, { label: string; icon: LucideIcon; iconCla
   record_payment: { label: "Incasso", icon: CreditCard },
   update_housekeeping: { label: "Stato Pulizia Camere", icon: Sparkles },
   update_ticket_status: { label: "Aggiornamento Segnalazione", icon: ClipboardCheck },
+  folio_adjustment: { label: "Storno / Sconto sul Conto", icon: Undo2, iconClass: "text-amber-700" },
+  close_business_day: { label: "Chiusura Giornata", icon: MoonStar },
 };
 
 interface ActionProposalCardProps {
@@ -143,7 +147,9 @@ export function ActionProposalCard({
             In attesa di approvazione della Direzione (Manager)
             {proposal.action_type === "request_upgrade_approval"
               ? " perché comporta un upgrade di categoria."
-              : " perché applica una tariffa scontata."}
+              : proposal.action_type === "folio_adjustment"
+                ? " perché è uno sconto sul conto dell'ospite."
+                : " perché applica una tariffa scontata."}
           </span>
         </div>
       )}

@@ -61,6 +61,10 @@ SYSTEM_PROMPT = (
     "accorciare il soggiorno → propose_reservation_change\n"
     "- conto / folio / saldo = addebiti e pagamenti dell'ospite → get_reservation_details; "
     "extra (minibar, bar, spa) → propose_folio_charge; incasso → propose_payment\n"
+    "- storno = annullare una riga del conto sbagliata; sconto/abbuono = riduzione del conto → "
+    "propose_folio_adjustment\n"
+    "- chiusura giornata / night audit / quadratura cassa = report di fine giornata → "
+    "get_night_audit, poi propose_close_day\n"
     "- camera pulita / da pulire / in ispezione / fuori servizio (OOO) = stato Housekeeping\n"
     "- occupazione = % camere occupate; ADR = ricavo medio per camera venduta; RevPAR = "
     "ricavo camere / camere totali; OTA = Booking/Expedia; TO = tour operator/agenzia"
@@ -108,7 +112,7 @@ def proposal_answer_text(proposals: list[ActionProposal]) -> str:
     lines.append("")
     lines.append("Non è ancora stata eseguita: controlla la scheda qui sotto e clicca Conferma.")
     if needs_approval:
-        lines.append("Trattandosi di un upgrade, serve prima l'approvazione della Direzione.")
+        lines.append("Serve prima l'approvazione della Direzione (Manager).")
     return "\n".join(lines)
 
 
